@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,8 @@ import '../../core/services/android_share_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/reminder_guardian.dart';
 import '../../core/providers/theme_provider.dart';
+import '../../core/utils/navigation.dart';
+import '../../features/debug/design_gallery_screen.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../core/utils/constants.dart';
 import '../../core/providers/database_provider.dart';
@@ -403,6 +406,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await ref.read(themeModeProvider.notifier).setThemeMode(selected);
   }
 
+  Future<void> _selectMotionPreference() async {
+    final currentMotion = ref.read(themeSettingsProvider).motion;
+    final selected = await showModalBottomSheet<MotionPreference>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: MotionPreference.values.map((mode) {
+            final isSelected = mode == currentMotion;
+            return ListTile(
+              title: Text(motionPreferenceLabel(mode)),
+              trailing: isSelected ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, mode),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+
+    if (selected == null) return;
+    await ref.read(themeSettingsProvider.notifier).setMotion(selected);
+  }
+
   Future<void> _importData() async {
     // Read JSON from clipboard
     final clipboardData = await Clipboard.getData(Clipboard.kTextPlain);
@@ -597,6 +623,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await prefs.remove(prefDefaultTargetPercent);
     await prefs.remove(prefAllowPreMarking);
     await prefs.remove(prefThemeMode);
+    await prefs.remove(prefAccentPalette);
+    await prefs.remove(prefUseDynamicColor);
+    await prefs.remove(prefCornerStyle);
+    await prefs.remove(prefCardStyle);
+    await prefs.remove(prefDensity);
+    await prefs.remove(prefMotionMode);
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -606,6 +638,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // Pop back so user sees the empty app state
     Navigator.of(context).pop();
     ref.invalidate(databaseProvider);
+    ref.invalidate(themeSettingsProvider);
     ref.invalidate(themeModeProvider);
   }
 
@@ -854,6 +887,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             trailing: const Icon(Icons.chevron_right),
             onTap: _selectThemeMode,
           ),
+          _SettingTile(
+            title: 'Motion',
+            subtitle: motionPreferenceLabel(
+              ref.watch(themeSettingsProvider).motion,
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _selectMotionPreference,
+          ),
+          if (kDebugMode)
+            _SettingTile(
+              title: 'Design Gallery (Debug)',
+              subtitle: 'Preview components in Light, Dark, and AMOLED',
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => pushPage(context, const DesignGalleryScreen()),
+            ),
           _SettingTile(
             title: 'Import Data',
             subtitle: 'Paste exported JSON from clipboard',
