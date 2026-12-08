@@ -10,35 +10,37 @@ class SessionGeneratorService {
   Future<int> generateSessions({
     required DateTime semesterStart,
     required DateTime semesterEnd,
-  }) async {
-    final allSlots = await _db.slotDao.getAllActiveSlots();
-    final dates = app_utils.AppDateUtils.getDateRange(semesterStart, semesterEnd);
-    var created = 0;
+  }) {
+    // Generate inside a single transaction: either every missing session is
+    // written, or none of them are. Collisions are ignored rather than
+    // aborting the whole run.
+    return _db.transaction(() async {
+      final allSlots = await _db.slotDao.getAllActiveSlots();
+      final dates =
+          app_utils.AppDateUtils.getDateRange(semesterStart, semesterEnd);
+      var created = 0;
 
-    for (final date in dates) {
-      final weekday = date.weekday;
-      final slotsForDay =
-          allSlots.where((s) => s.weekday == weekday).toList();
+      for (final date in dates) {
+        final weekday = date.weekday;
+        final slotsForDay =
+            allSlots.where((s) => s.weekday == weekday).toList();
 
-      for (final slot in slotsForDay) {
-        final existing = await _db.sessionDao.findSessionBySlotAndDate(
-          slot.id,
-          date,
-        );
-        if (existing == null) {
-          await _db.sessionDao.insertSession(ClassSessionsCompanion(
-            slotId: Value(slot.id),
-            subjectId: Value(slot.subjectId),
-            date: Value(date),
-            startTime: Value(slot.startTime),
-            endTime: Value(slot.endTime),
-            status: const Value('absent'),
-          ));
-          created++;
+        for (final slot in slotsForDay) {
+          final inserted = await _db.sessionDao.insertSessionIgnore(
+            ClassSessionsCompanion(
+              slotId: Value(slot.id),
+              subjectId: Value(slot.subjectId),
+              date: Value(date),
+              startTime: Value(slot.startTime),
+              endTime: Value(slot.endTime),
+              status: const Value('absent'),
+            ),
+          );
+          if (inserted != null) created++;
         }
       }
-    }
-    return created;
+      return created;
+    });
   }
 
   Future<int> generateFutureSessions({int weeks = 2}) async {

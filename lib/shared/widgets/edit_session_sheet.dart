@@ -4,7 +4,7 @@ import 'package:drift/drift.dart' hide Column;
 
 import '../../core/database/app_database.dart';
 import '../../core/providers/database_provider.dart';
-import '../../core/services/session_generator.dart';
+import '../../core/services/session_apply_service.dart';
 import '../../core/utils/date_utils.dart' as app_utils;
 import '../../core/providers/lecture_config_provider.dart';
 
@@ -68,46 +68,16 @@ class _EditSessionSheetState extends ConsumerState<EditSessionSheet> {
           note: Value<String?>(note),
         ));
       } else if (!wasApplyToAll && _applyToAll) {
-        // Toggle ON: make this session recurring by linking to a slot
-        final weekday = widget.session.date.weekday;
-
-        // Check if a matching slot already exists
-        final existingSlots = await db.slotDao.getAllActiveSlots();
-        final matchingSlot = existingSlots.where((s) =>
-            s.subjectId == widget.session.subjectId &&
-            s.weekday == weekday &&
-            s.startTime == startStr &&
-            s.endTime == endStr).firstOrNull;
-
-        int slotId;
-        if (matchingSlot != null) {
-          slotId = matchingSlot.id;
-        } else {
-          // Create a new recurring slot
-          final newSlot = await db.slotDao.insertSlot(
-            TimetableSlotsCompanion(
-              subjectId: Value(widget.session.subjectId),
-              weekday: Value(weekday),
-              startTime: Value(startStr),
-              endTime: Value(endStr),
-            ),
-          );
-          slotId = newSlot.id;
-
-          // Generate future sessions for this new slot
-          final generator = SessionGeneratorService(db);
-          await generator.generateSessions(
-            semesterStart: DateTime.now(),
-            semesterEnd: DateTime.now().add(const Duration(days: 28)),
-          );
-        }
-
-        await db.sessionDao.updateSession(widget.session.copyWith(
-          slotId: Value<int?>(slotId),
-          startTime: startStr,
-          endTime: endStr,
-          note: Value<String?>(note),
-        ));
+        // Toggle ON: make this session recurring by linking it to a slot.
+        // The service updates this session before generating, so generation
+        // never collides with the session currently being edited.
+        await SessionApplyService(db).applyToAll(
+          widget.session.copyWith(
+            startTime: startStr,
+            endTime: endStr,
+            note: Value<String?>(note),
+          ),
+        );
       } else {
         // Same state: just update the session normally
         await db.sessionDao.updateSession(widget.session.copyWith(
