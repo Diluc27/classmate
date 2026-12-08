@@ -8,6 +8,7 @@ import '../../../core/utils/navigation.dart';
 import '../../../core/utils/constants.dart';
 import '../../../core/providers/database_provider.dart';
 import '../../../core/database/app_database.dart';
+import '../../../core/services/notification_service.dart';
 import '../../planner/add_edit_deadline_screen.dart';
 
 class UpcomingDeadlineChip extends ConsumerWidget {
@@ -205,6 +206,7 @@ class UpcomingDeadlineChip extends ConsumerWidget {
     );
     if (confirmed == true) {
       final db = ref.read(databaseProvider);
+      await NotificationService().cancelAllForDeadline(deadline);
       await db.deadlineDao.deleteDeadline(deadline.id);
     }
   }
