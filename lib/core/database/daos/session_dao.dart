@@ -11,6 +11,13 @@ class SessionDao extends DatabaseAccessor<AppDatabase> with _$SessionDaoMixin {
   Future<ClassSession> insertSession(ClassSessionsCompanion entry) =>
       into(classSessions).insertReturning(entry);
 
+  /// Inserts [entry], ignoring the write when it violates a unique key.
+  ///
+  /// Returns the inserted session, or `null` when the insert was skipped.
+  Future<ClassSession?> insertSessionIgnore(ClassSessionsCompanion entry) =>
+      into(classSessions)
+          .insertReturningOrNull(entry, mode: InsertMode.insertOrIgnore);
+
   Future<void> insertSessions(List<ClassSessionsCompanion> entries) =>
       batch((batch) {
         batch.insertAll(classSessions, entries,
