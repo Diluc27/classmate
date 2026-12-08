@@ -1,81 +1,62 @@
 import 'dart:io' show Platform;
 
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:timezone/timezone.dart' as tz;
-import 'package:timezone/data/latest.dart' as tz_data;
-import 'package:shared_preferences/shared_preferences.dart';
+
 import '../database/app_database.dart';
-import '../utils/constants.dart';
+import 'notification_backend.dart';
 
 class NotificationService {
   static final NotificationService _instance = NotificationService._();
   factory NotificationService() => _instance;
-  NotificationService._();
 
-  final FlutterLocalNotificationsPlugin _plugin =
-      FlutterLocalNotificationsPlugin();
+  NotificationService._({
+    NotificationBackend? backend,
+    DateTime Function()? clock,
+  })  : _backend = backend ?? FlutterNotificationBackend(),
+        _clock = clock ?? DateTime.now;
+
+  /// Test seam: inject a fake backend and clock so unit tests never touch the
+  /// notifications platform channel.
+  @visibleForTesting
+  NotificationService.withBackend(
+    NotificationBackend backend, {
+    DateTime Function()? clock,
+  })  : _backend = backend,
+        _clock = clock ?? DateTime.now;
+
+  final NotificationBackend _backend;
+  final DateTime Function() _clock;
+
   bool _initialized = false;
 
-  static const _channelId = 'classmate_deadlines';
-  static const _channelName = 'Deadline Reminders';
+  /// Offset used by the WorkManager guardian for its immediate `.show()`
+  /// notifications. Kept in sync with `reminder_guardian.dart`.
+  static const int guardianIdOffset = 10000;
+
+  /// Recurring notifications use `deadline.id * recurringIdStride + index`.
+  static const int recurringIdStride = 100;
+
+  /// The smallest recurring range we always clear, which covers the daily
+  /// (0-13) and 4-week day-of-week (0-37) schedules.
+  static const int minimumRecurringSlots = 100;
 
   Future<void> init() async {
     if (_initialized) return;
-    tz_data.initializeTimeZones();
-    const androidSettings =
-        AndroidInitializationSettings('@mipmap/launcher_icon');
-    const settings = InitializationSettings(android: androidSettings);
-    await _plugin.initialize(settings,
-        onDidReceiveNotificationResponse: (response) {
-      debugPrint('[NotificationService] Notification tapped: ${response.payload}');
-    });
+    await _backend.initialize();
     _initialized = true;
   }
 
   /// Request notification permission on Android 13+.
   /// Returns true if permission is granted (or not needed on older OS).
-  Future<bool> requestPermission() async {
-    if (!Platform.isAndroid) return true;
-
-    final androidImpl =
-        _plugin.resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>();
-    if (androidImpl == null) return true;
-
-    final granted = await androidImpl.requestNotificationsPermission();
-    final result = granted ?? false;
-
-    debugPrint('[NotificationService] Permission request result: $result');
-    return result;
-  }
-
-
+  Future<bool> requestPermission() => _backend.requestPermission();
 
   /// Check if exact alarm scheduling is allowed (Android 12+).
-  Future<bool> canScheduleExactAlarms() async {
-    if (!Platform.isAndroid) return false;
-    try {
-      const channel = MethodChannel('com.ateno.app/alarm');
-      final result = await channel.invokeMethod<bool>('canScheduleExactAlarms');
-      return result ?? false;
-    } catch (e) {
-      debugPrint('[NotificationService] canScheduleExactAlarms error: $e');
-      return false;
-    }
-  }
+  Future<bool> canScheduleExactAlarms() => _backend.canScheduleExactAlarms();
 
   /// Open system settings to request SCHEDULE_EXACT_ALARM permission.
-  Future<void> requestExactAlarmPermission() async {
-    if (!Platform.isAndroid) return;
-    try {
-      const channel = MethodChannel('com.ateno.app/alarm');
-      await channel.invokeMethod('requestExactAlarmPermission');
-    } catch (e) {
-      debugPrint('[NotificationService] requestExactAlarmPermission error: $e');
-    }
-  }
+  Future<void> requestExactAlarmPermission() =>
+      _backend.requestExactAlarmPermission();
 
   /// Pure function to determine schedule mode based on switch state and permission.
   static AndroidScheduleMode determineScheduleMode({
@@ -89,10 +70,7 @@ class NotificationService {
   }
 
   /// Check whether exact reminders are enabled in settings.
-  Future<bool> isExactRemindersEnabled() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(prefExactReminders) ?? false;
-  }
+  Future<bool> isExactRemindersEnabled() => _backend.isExactRemindersEnabled();
 
   /// Resolve the appropriate [AndroidScheduleMode] based on exact reminders switch
   /// and exact alarm permission.
@@ -101,9 +79,7 @@ class NotificationService {
   Future<AndroidScheduleMode> _resolveScheduleMode() async {
     try {
       final exactEnabled = await isExactRemindersEnabled();
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin>();
-      final canExact = await androidImpl?.canScheduleExactNotifications() ?? false;
+      final canExact = await _backend.canScheduleExactNotifications();
 
       final mode = determineScheduleMode(
         exactRemindersEnabled: exactEnabled,
@@ -124,6 +100,119 @@ class NotificationService {
 
   /// Public accessor for resolving the schedule mode.
   Future<AndroidScheduleMode> resolveScheduleMode() => _resolveScheduleMode();
+
+  /// Strips the time component from [value].
+  static DateTime dateOnly(DateTime value) =>
+      DateTime(value.year, value.month, value.day);
+
+  /// Whether [target]'s calendar day is on or before [dueDate]'s calendar day.
+  ///
+  /// Reminders are allowed on the due date itself but never after it.
+  static bool isOnOrBeforeDueDate(DateTime target, DateTime dueDate) =>
+      !dateOnly(target).isAfter(dateOnly(dueDate));
+
+  /// Number of days from [now]'s date to the next occurrence of
+  /// [targetWeekday] at [hour]:[minute].
+  ///
+  /// Returns `0` when the target is today and the time has not passed yet, so a
+  /// same-day reminder is not pushed a week out. If the time has already
+  /// passed, the next occurrence is a week later.
+  static int daysUntilWeekday({
+    required int targetWeekday,
+    required int hour,
+    required int minute,
+    required DateTime now,
+    int weekOffset = 0,
+  }) {
+    var days = targetWeekday - now.weekday;
+    if (days < 0) days += 7;
+    if (days == 0) {
+      final nowMinutes = now.hour * 60 + now.minute;
+      final targetMinutes = hour * 60 + minute;
+      if (nowMinutes >= targetMinutes) {
+        days = 7; // today's time has already passed
+      }
+    }
+    return days + weekOffset * 7;
+  }
+
+  /// How many recurring slots (`deadline.id * 100 + index`) may exist for
+  /// [deadline].
+  ///
+  /// Repeat-until-due schedules one alarm per day, so their index can exceed
+  /// +99. The upper bound is measured from [Deadline.createdAt] to the due date
+  /// so every index ever scheduled is covered even when the deadline is
+  /// cancelled long after it was created. Non-repeating schedules always fit
+  /// inside [minimumRecurringSlots].
+  static int recurringSlotCount(Deadline deadline) {
+    if (!deadline.repeatUntilDue) return minimumRecurringSlots;
+    final days = dateOnly(deadline.dueDate)
+        .difference(dateOnly(deadline.createdAt))
+        .inDays;
+    final needed = days + 2;
+    return needed < minimumRecurringSlots ? minimumRecurringSlots : needed;
+  }
+
+  /// Every notification id that can belong to [deadline]:
+  /// the one-time id, the recurring `id * 100 + index` range and the guardian id.
+  static List<int> notificationIdsFor(Deadline deadline) {
+    final ids = <int>{
+      deadline.id,
+      deadline.id + guardianIdOffset,
+    };
+    final slots = recurringSlotCount(deadline);
+    for (var i = 0; i < slots; i++) {
+      ids.add(deadline.id * recurringIdStride + i);
+    }
+    return ids.toList(growable: false);
+  }
+
+  /// Central cancellation: clears the one-time notification (`deadline.id`),
+  /// the whole recurring `id * 100` range (including repeat-until-due indexes
+  /// beyond +99) and the guardian notification (`deadline.id + 10000`).
+  Future<void> cancelAllForDeadline(Deadline deadline) async {
+    final ids = notificationIdsFor(deadline);
+    for (final id in ids) {
+      await _backend.cancel(id);
+    }
+  }
+
+  /// Cancel reminders when the deadline is done, otherwise (re)schedule them.
+  ///
+  /// This is the single entry point for mark-done and un-mark-done paths.
+  Future<void> syncDeadlineDoneState(
+    Deadline deadline, {
+    required bool isDone,
+  }) async {
+    if (isDone) {
+      await cancelAllForDeadline(deadline);
+    } else {
+      await scheduleDeadlineReminder(deadline.copyWith(isDone: false));
+    }
+  }
+
+  Future<void> _scheduleSafely({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledAt,
+    required AndroidScheduleMode scheduleMode,
+  }) async {
+    try {
+      await _backend.schedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledAt: scheduledAt,
+        scheduleMode: scheduleMode,
+      );
+      debugPrint(
+          '[NotificationService] Scheduled notification $id at $scheduledAt');
+    } catch (e, stack) {
+      debugPrint(
+          '[NotificationService] Failed to schedule notification $id: $e\n$stack');
+    }
+  }
 
   /// Schedule a reminder for the given deadline.
   /// Returns true if successfully scheduled, false if permission was denied.
@@ -149,45 +238,26 @@ class NotificationService {
 
     // Resolve schedule mode based on switch state and permission
     final scheduleMode = await _resolveScheduleMode();
+    final now = _clock();
 
-    final location = tz.local;
-
-    // Cancel any existing notifications for this deadline
-    await cancelDeadlineReminder(deadline.id);
+    // Cancel every existing notification for this deadline before rescheduling.
+    await cancelAllForDeadline(deadline);
 
     // Don't schedule if due date is already past (expired)
-    if (deadline.dueDate.isBefore(DateTime.now())) {
+    if (deadline.dueDate.isBefore(now)) {
       debugPrint('[NotificationService] Deadline ${deadline.id} is past due — skipping');
       return true;
     }
 
-    final androidDetails = AndroidNotificationDetails(
-      _channelId,
-      _channelName,
-      channelDescription: 'Reminders for upcoming deadlines',
-      importance: Importance.high,
-      priority: Priority.high,
-    );
-    final details = NotificationDetails(android: androidDetails);
-
     // One-time reminder (legacy reminderDate field)
     if (deadline.reminderDate != null) {
-      final tzDate = tz.TZDateTime.from(deadline.reminderDate!, location);
-      try {
-        await _plugin.zonedSchedule(
-          deadline.id,
-          deadline.title,
-          'Due: ${deadline.type}',
-          tzDate,
-          details,
-          androidScheduleMode: scheduleMode,
-          uiLocalNotificationDateInterpretation:
-              UILocalNotificationDateInterpretation.absoluteTime,
-        );
-        debugPrint('[NotificationService] Scheduled one-time reminder for deadline ${deadline.id}');
-      } catch (e, stack) {
-        debugPrint('[NotificationService] Failed to schedule one-time reminder: $e\n$stack');
-      }
+      await _scheduleSafely(
+        id: deadline.id,
+        title: deadline.title,
+        body: 'Due: ${deadline.type}',
+        scheduledAt: deadline.reminderDate!,
+        scheduleMode: scheduleMode,
+      );
       return true;
     }
 
@@ -198,8 +268,12 @@ class NotificationService {
     }
 
     final timeParts = deadline.reminderTime!.split(':');
-    final hour = int.parse(timeParts[0]);
-    final minute = int.parse(timeParts[1]);
+    final hour = int.tryParse(timeParts[0]);
+    final minute = timeParts.length > 1 ? int.tryParse(timeParts[1]) : null;
+    if (hour == null || minute == null) {
+      debugPrint('[NotificationService] Invalid reminderTime "${deadline.reminderTime}" for deadline ${deadline.id} — skipping');
+      return true;
+    }
 
     // ── Schedule one-shot exact alarms ──
     // Uses exactAllowWhileIdle instead of alarmClock mode because:
@@ -212,35 +286,24 @@ class NotificationService {
     // TZDateTime timezone note:
     //   On some Samsung devices tz.local resolves to UTC instead of the correct
     //   timezone. So we build target times using DateTime.now() (device-local IST)
-    //   and only convert to TZDateTime UTC at the very end for zonedSchedule.
-
-    final now = DateTime.now(); // device local time (IST)
+    //   and only convert to UTC inside the backend for zonedSchedule.
 
     if (deadline.repeatUntilDue) {
-      // Schedule one alarm per day from now until due date
+      // Schedule one alarm per day from now until the due date (inclusive).
       var targetLocal = DateTime(now.year, now.month, now.day, hour, minute);
-      if (targetLocal.isBefore(now) || targetLocal.isAtSameMomentAs(now)) {
+      if (!targetLocal.isAfter(now)) {
         targetLocal = targetLocal.add(const Duration(days: 1));
       }
 
       int dayIndex = 0;
-      while (!targetLocal.isAfter(deadline.dueDate)) {
-        final tzTarget = tz.TZDateTime.from(targetLocal.toUtc(), tz.UTC);
-        try {
-          await _plugin.zonedSchedule(
-            deadline.id * 100 + dayIndex,
-            deadline.title,
-            '${deadline.type} reminder',
-            tzTarget,
-            details,
-            androidScheduleMode: scheduleMode,
-            uiLocalNotificationDateInterpretation:
-                UILocalNotificationDateInterpretation.absoluteTime,
-          );
-          debugPrint('[NotificationService] Scheduled repeatUntilDue day $dayIndex for deadline $deadline.id at $hour:$minute on $targetLocal');
-        } catch (e, stack) {
-          debugPrint('[NotificationService] Failed to schedule repeatUntilDue day $dayIndex: $e\n$stack');
-        }
+      while (isOnOrBeforeDueDate(targetLocal, deadline.dueDate)) {
+        await _scheduleSafely(
+          id: deadline.id * recurringIdStride + dayIndex,
+          title: deadline.title,
+          body: '${deadline.type} reminder',
+          scheduledAt: targetLocal,
+          scheduleMode: scheduleMode,
+        );
         targetLocal = targetLocal.add(const Duration(days: 1));
         dayIndex++;
       }
@@ -249,54 +312,42 @@ class NotificationService {
 
     // Parse selected days (1=Monday ... 7=Sunday)
     final days = deadline.reminderDays != null && deadline.reminderDays!.isNotEmpty
-        ? deadline.reminderDays!.split(',').map((s) => int.parse(s.trim())).toList()
+        ? deadline.reminderDays!
+            .split(',')
+            .map((s) => int.tryParse(s.trim()))
+            .whereType<int>()
+            .toList()
         : [1, 2, 3, 4, 5, 6, 7];
 
     if (days.length == 7) {
-      // ── Daily (schedule next 14 days worth) ────────────────
+      // ── Daily (schedule next 14 days worth, bounded by the due date) ──
       var targetLocal = DateTime(now.year, now.month, now.day, hour, minute);
-      if (targetLocal.isBefore(now) || targetLocal.isAtSameMomentAs(now)) {
+      if (!targetLocal.isAfter(now)) {
         targetLocal = targetLocal.add(const Duration(days: 1));
       }
 
       for (int i = 0; i < 14; i++) {
-        final tzTarget = tz.TZDateTime.from(targetLocal.toUtc(), tz.UTC);
-        try {
-          await _plugin.zonedSchedule(
-            deadline.id * 100 + i,
-            deadline.title,
-            '${deadline.type} reminder',
-            tzTarget,
-            details,
-            androidScheduleMode: scheduleMode,
-            uiLocalNotificationDateInterpretation:
-                UILocalNotificationDateInterpretation.absoluteTime,
-          );
-          debugPrint('[NotificationService] Scheduled daily reminder #$i for deadline $deadline.id at $targetLocal');
-        } catch (e, stack) {
-          debugPrint('[NotificationService] Failed to schedule daily reminder #$i: $e\n$stack');
-        }
+        if (!isOnOrBeforeDueDate(targetLocal, deadline.dueDate)) break;
+        await _scheduleSafely(
+          id: deadline.id * recurringIdStride + i,
+          title: deadline.title,
+          body: '${deadline.type} reminder',
+          scheduledAt: targetLocal,
+          scheduleMode: scheduleMode,
+        );
         targetLocal = targetLocal.add(const Duration(days: 1));
       }
     } else {
-      // ── Specific days of week (schedule next 4 weeks worth) ─
+      // ── Specific days of week (next 4 weeks worth, bounded by the due date) ──
       for (int week = 0; week < 4; week++) {
         for (final day in days) {
-          final targetWeekday = day; // 1=Mon ... 7=Sun
-          final currentWeekday = now.weekday;
-
-          var daysUntil = targetWeekday - currentWeekday;
-          if (daysUntil <= 0) {
-            daysUntil += 7;
-          }
-          daysUntil += week * 7;
-          if (daysUntil == 0) {
-            final currentMinutes = now.hour * 60 + now.minute;
-            final targetMinutes = hour * 60 + minute;
-            if (currentMinutes >= targetMinutes) {
-              daysUntil = 7; // time passed, next week
-            }
-          }
+          final daysUntil = daysUntilWeekday(
+            targetWeekday: day, // 1=Mon ... 7=Sun
+            hour: hour,
+            minute: minute,
+            now: now,
+            weekOffset: week,
+          );
 
           final targetLocal = DateTime(
             now.year,
@@ -306,22 +357,15 @@ class NotificationService {
             minute,
           ).add(Duration(days: daysUntil));
 
-          final tzTarget = tz.TZDateTime.from(targetLocal.toUtc(), tz.UTC);
-          try {
-            await _plugin.zonedSchedule(
-              deadline.id * 100 + day + week * 10,
-              deadline.title,
-              '${deadline.type} reminder',
-              tzTarget,
-              details,
-              androidScheduleMode: scheduleMode,
-              uiLocalNotificationDateInterpretation:
-                  UILocalNotificationDateInterpretation.absoluteTime,
-            );
-            debugPrint('[NotificationService] Scheduled day $day reminder (week $week) for deadline $deadline.id at $targetLocal');
-          } catch (e, stack) {
-            debugPrint('[NotificationService] Failed to schedule day $day reminder (week $week): $e\n$stack');
-          }
+          if (!isOnOrBeforeDueDate(targetLocal, deadline.dueDate)) continue;
+
+          await _scheduleSafely(
+            id: deadline.id * recurringIdStride + day + week * 10,
+            title: deadline.title,
+            body: '${deadline.type} reminder',
+            scheduledAt: targetLocal,
+            scheduleMode: scheduleMode,
+          );
         }
       }
     }
@@ -339,22 +383,11 @@ class NotificationService {
       return false;
     }
 
-    final androidDetails = AndroidNotificationDetails(
-      _channelId,
-      _channelName,
-      channelDescription: 'Reminders for upcoming deadlines',
-      importance: Importance.high,
-      priority: Priority.high,
-      playSound: true,
-    );
-    final details = NotificationDetails(android: androidDetails);
-
     try {
-      await _plugin.show(
-        -1, // unique test ID
-        'Test Notification',
-        'Your notification system is working!',
-        details,
+      await _backend.show(
+        id: -1, // unique test ID
+        title: 'Test Notification',
+        body: 'Your notification system is working!',
       );
       debugPrint('[NotificationService] Test notification shown immediately');
       return true;
@@ -364,22 +397,14 @@ class NotificationService {
     }
   }
 
-  Future<void> cancelDeadlineReminder(int deadlineId) async {
-    // Cancel all individual one-shot alarms (0..99)
-    for (int i = 0; i < 100; i++) {
-      await _plugin.cancel(deadlineId * 100 + i);
-    }
-  }
-
   /// Expose the Android-specific plugin implementation for direct API access
   /// (e.g., [canScheduleExactNotifications], [requestExactAlarmsPermission]).
   AndroidFlutterLocalNotificationsPlugin? resolveAndroidPlugin() {
-    return _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    return _backend.resolveAndroidPlugin();
   }
 
   Future<void> rescheduleAll(List<Deadline> deadlines) async {
-    await _plugin.cancelAll();
+    await _backend.cancelAll();
     for (final d in deadlines) {
       await scheduleDeadlineReminder(d);
     }
@@ -387,10 +412,10 @@ class NotificationService {
 
   /// Cancel notifications for deadlines with [repeatUntilDue] that are past due.
   Future<void> cancelExpiredRecurring(List<Deadline> deadlines) async {
-    final now = DateTime.now();
+    final now = _clock();
     for (final d in deadlines) {
       if (d.repeatUntilDue && d.dueDate.isBefore(now)) {
-        await cancelDeadlineReminder(d.id);
+        await cancelAllForDeadline(d);
       }
     }
   }
