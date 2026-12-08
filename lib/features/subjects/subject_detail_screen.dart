@@ -186,9 +186,11 @@ class _InsightCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isSafe = stats.isSafe;
-    final message = isSafe
-        ? 'You can miss ${stats.safeLeaves} more classes'
-        : 'Attend ${stats.classesNeeded} classes to reach ${stats.targetPercent}%';
+    final message = stats.isUnreachable
+        ? "Can't recover to ${stats.targetPercent}% anymore"
+        : isSafe
+            ? 'You can miss ${stats.safeLeaves} more classes'
+            : 'Attend ${stats.classesNeeded} classes to reach ${stats.targetPercent}%';
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
