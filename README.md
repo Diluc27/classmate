@@ -60,7 +60,7 @@ A student planner app designed to help track attendance targets, manage weekly t
 
 ## Testing
 
-Test files live in the `test/` directory (`test/widget_test.dart`, `test/core/services/lecture_slot_calculator_test.dart`, and `test/core/services/attendance_service_test.dart`).
+Test files live in the `test/` directory: `test/widget_test.dart`, `test/core/services/attendance_service_test.dart`, `test/core/services/lecture_slot_calculator_test.dart`, `test/core/services/notification_service_test.dart`, `test/core/services/reminder_guardian_test.dart`, and `test/features/settings/test_reminder_button_test.dart`.
 
 To run a specific test file:
 ```bash
@@ -69,4 +69,4 @@ flutter test test/core/services/lecture_slot_calculator_test.dart
 
 ## Project Status
 
-Pre-release: release signing is not set up yet (release builds currently default to debug signing keys).
+Pre-release: release signing is wired through `android/key.properties` (copy `android/key.properties.example` and fill it in; the keystore lives outside the repo) - release builds fail if that file is missing. See the Release Checklist in CONTRIBUTING.md.

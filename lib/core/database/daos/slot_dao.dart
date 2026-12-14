@@ -36,17 +36,23 @@ class SlotDao extends DatabaseAccessor<AppDatabase> with _$SlotDaoMixin {
   Future<TimetableSlot?> getSlotById(int id) =>
       (select(timetableSlots)..where((s) => s.id.equals(id))).getSingleOrNull();
 
+  /// Whether an active slot on [weekday] overlaps the half-open range
+  /// `[startTime, endTime)`.
+  ///
+  /// Two slots conflict when `start < other.end` and `end > other.start`.
+  /// Merely touching boundaries (for example 10:00-11:00 and 11:00-12:00)
+  /// is not a conflict.
   Future<bool> hasConflict(int weekday, String startTime, String endTime,
       {int? excludeSlotId}) async {
     final query = select(timetableSlots)
       ..where((s) => s.weekday.equals(weekday))
       ..where((s) => s.isActive.equals(true))
-      ..where((s) => s.startTime.equals(startTime))
-      ..where((s) => s.endTime.equals(endTime));
-    final results = await query.get();
+      ..where((s) => s.startTime.isSmallerThanValue(endTime))
+      ..where((s) => s.endTime.isBiggerThanValue(startTime));
     if (excludeSlotId != null) {
-      return results.any((s) => s.id != excludeSlotId);
+      query.where((s) => s.id.equals(excludeSlotId).not());
     }
+    final results = await query.get();
     return results.isNotEmpty;
   }
 }

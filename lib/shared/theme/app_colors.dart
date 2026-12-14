@@ -1,91 +1,58 @@
 import 'package:flutter/material.dart';
 
+import 'ateno_tokens.dart';
+import 'theme_settings.dart';
+
 enum AppColorMode { light, dark, amoled }
 
+/// Thin compatibility shim over [AtenoTokens] so existing screens continue to
+/// compile while migrating one PR at a time. Deleted at the end of Phase 4.
 class AppColors {
-  static const Color primary = Color(0xFF2563EB);
-  static const Color primaryLight = Color(0xFF60A5FA);
-  static const Color accent = Color(0xFF7C3AED);
-  static const Color success = Color(0xFF16A34A);
-  static const Color warning = Color(0xFFF59E0B);
-  static const Color danger = Color(0xFFDC2626);
-
   static AppColorMode _mode = AppColorMode.light;
+  static ThemeSettings _settings = const ThemeSettings();
+  static AtenoTokens _tokens = AtenoTokens.resolve(
+    mode: AppColorMode.light,
+    settings: const ThemeSettings(),
+  );
+
+  static Color get primary => _tokens.primary;
+  static Color get primaryLight => _tokens.primaryLight;
+  static Color get accent => _tokens.accent;
+  static Color get success => _tokens.success;
+  static Color get warning => _tokens.warning;
+  static Color get danger => _tokens.danger;
 
   static void setMode(AppColorMode mode) {
     _mode = mode;
+    _tokens = AtenoTokens.resolve(mode: mode, settings: _settings);
   }
 
-  static bool get _isDark => _mode != AppColorMode.light;
-  static bool get _isAmoled => _mode == AppColorMode.amoled;
+  static void syncFromTokens(AtenoTokens tokens, {ThemeSettings? settings}) {
+    _mode = tokens.mode;
+    if (settings != null) {
+      _settings = settings;
+    }
+    _tokens = tokens;
+  }
 
-  static Color get surface => _isAmoled
-      ? const Color(0xFF000000)
-      : (_isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC));
-  static Color get surfaceCard => _isAmoled
-      ? const Color(0xFF050505)
-      : (_isDark ? const Color(0xFF1E293B) : const Color(0xFFFFFFFF));
-  static Color get surfaceElevated => _isAmoled
-      ? const Color(0xFF0A0A0A)
-      : (_isDark ? const Color(0xFF253349) : const Color(0xFFF1F5F9));
-  static Color get textPrimary => _isAmoled
-      ? const Color(0xFFFFFFFF)
-      : (_isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A));
-  static Color get textMuted => _isAmoled
-      ? const Color(0xFFD1D5DB)
-      : (_isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B));
-  static Color get border => _isAmoled
-      ? const Color(0xFF404040)
-      : (_isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+  static Color get surface => _tokens.surface;
+  static Color get surfaceCard => _tokens.surfaceCard;
+  static Color get surfaceElevated => _tokens.surfaceElevated;
+  static Color get textPrimary => _tokens.textPrimary;
+  static Color get textMuted => _tokens.textMuted;
+  static Color get border => _tokens.border;
 
   /// Premium gradient for headers and hero sections
-  static LinearGradient get primaryGradient => LinearGradient(
-    colors: [primary, accent],
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  );
+  static LinearGradient get primaryGradient => _tokens.primaryGradient;
 
   /// Subtle card gradient for premium feel
-  static LinearGradient get cardGradient => _isDark
-      ? LinearGradient(
-          colors: [
-            surfaceCard,
-            surfaceCard.withValues(alpha: 0.8),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        )
-      : LinearGradient(
-          colors: [
-            surfaceCard,
-            const Color(0xFFF8FAFF),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        );
+  static LinearGradient get cardGradient => _tokens.cardGradient;
 
   /// Premium shadow for elevated elements
-  static List<BoxShadow> get premiumShadow => [
-    BoxShadow(
-      color: primary.withValues(alpha: _isDark ? 0.15 : 0.08),
-      blurRadius: 20,
-      offset: const Offset(0, 4),
-      spreadRadius: -2,
-    ),
-    BoxShadow(
-      color: Colors.black.withValues(alpha: _isDark ? 0.3 : 0.05),
-      blurRadius: 8,
-      offset: const Offset(0, 2),
-    ),
-  ];
+  static List<BoxShadow> get premiumShadow => _tokens.elevatedShadow;
 
   /// Subtle shadow for cards
-  static List<BoxShadow> get cardShadow => [
-    BoxShadow(
-      color: Colors.black.withValues(alpha: _isDark ? 0.2 : 0.04),
-      blurRadius: 12,
-      offset: const Offset(0, 2),
-      spreadRadius: -1,
-    ),
-  ];
+  static List<BoxShadow> get cardShadow => _tokens.cardShadow;
+
+  static AppColorMode get currentMode => _mode;
 }

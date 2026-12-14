@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.0'
+
+jobs:
+  analyze-and-test:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # The repo intentionally keeps analysis infos visible; only errors and
+      # warnings should fail CI (the phase gate allows up to 40 deprecation infos).
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test
+        run: flutter test --timeout 120s
+
+  fresh-clone-debug-build:
+    name: Fresh-clone debug APK build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # Finding M8: the Gradle wrapper is deliberately not committed. Confirm a
+      # fresh clone really lacks it before Flutter injects its cached wrapper.
+      - name: Confirm Gradle wrapper is absent from the clone
+        run: |
+          test ! -e android/gradlew
+          test ! -e android/gradlew.bat
+          test ! -e android/gradle/wrapper/gradle-wrapper.jar
+
+      - name: Build debug APK
+        run: flutter build apk --debug
+
+      # Flutter's tool injects the missing wrapper from its own cache during the
+      # build. If this step runs, the absent wrapper is not a fresh-clone blocker.
+      - name: Confirm Flutter injected the Gradle wrapper
+        run: |
+          test -e android/gradlew
+          test -e android/gradle/wrapper/gradle-wrapper.jar

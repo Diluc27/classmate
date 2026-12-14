@@ -147,11 +147,11 @@ void callbackDispatcher() {
       await checkAndFireDueReminders(db);
       await db.close();
       debugPrint('[ReminderGuardian] Background task completed');
-      return Future.value(true);
+      return true;
     } catch (e, stack) {
       debugPrint('[ReminderGuardian] Background task error: $e\n$stack');
       // Always return true to prevent WorkManager retry-storm on transient errors
-      return Future.value(true);
+      return true;
     }
   });
 }

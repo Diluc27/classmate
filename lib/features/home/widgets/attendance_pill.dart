@@ -455,15 +455,29 @@ class _TotalAttendanceCardState extends State<TotalAttendanceCard> {
               ),
               const SizedBox(width: 6),
               _chip(
-                widget.stats.safeLeaves > 0
-                    ? '${widget.stats.safeLeaves} safe'
-                    : widget.stats.classesNeeded > 0
-                    ? 'Need ${widget.stats.classesNeeded}'
-                    : 'On track',
+                widget.stats.isUnreachable
+                    ? 'Unreachable'
+                    : widget.stats.safeLeaves > 0
+                        ? '${widget.stats.safeLeaves} safe'
+                        : widget.stats.classesNeeded > 0
+                            ? 'Need ${widget.stats.classesNeeded}'
+                            : 'On track',
                 _overallColor(),
               ),
             ],
           ),
+          if (widget.stats.isUnreachable) ...[
+            const SizedBox(height: 8),
+            Text(
+              "Can't recover to ${widget.stats.targetPercent}% anymore",
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: AppColors.danger,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
 
           // ── Body: donut (left) + legend (right) ───────────

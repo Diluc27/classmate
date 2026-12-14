@@ -110,16 +110,20 @@ class AttendanceDetailScreen extends StatelessWidget {
                         color: _overallColor(),
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        overallStats.total == 0
-                            ? 'No attendance data'
-                            : overallStats.isSafe
-                                ? 'On track'
-                                : 'Need ${overallStats.classesNeeded} more',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 13,
-                          color: _overallColor(),
+                      Flexible(
+                        child: Text(
+                          overallStats.total == 0
+                              ? 'No attendance data'
+                              : overallStats.isUnreachable
+                                  ? "Can't recover to ${overallStats.targetPercent}% anymore"
+                                  : overallStats.isSafe
+                                      ? 'On track'
+                                      : 'Need ${overallStats.classesNeeded} more',
+                          style: TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 13,
+                            color: _overallColor(),
+                          ),
                         ),
                       ),
                     ],

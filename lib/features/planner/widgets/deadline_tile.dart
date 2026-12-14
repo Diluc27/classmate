@@ -210,6 +210,7 @@ class DeadlineTile extends ConsumerWidget {
     );
     if (confirmed == true) {
       final db = ref.read(databaseProvider);
+      await NotificationService().cancelAllForDeadline(deadline);
       await db.deadlineDao.deleteDeadline(deadline.id);
     }
   }
@@ -218,9 +219,8 @@ class DeadlineTile extends ConsumerWidget {
     final db = ref.read(databaseProvider);
     final newIsDone = !deadline.isDone;
     await db.deadlineDao.toggleDone(deadline.id, newIsDone);
-    if (newIsDone) {
-      await NotificationService().cancelDeadlineReminder(deadline.id);
-    }
+    await NotificationService()
+        .syncDeadlineDoneState(deadline, isDone: newIsDone);
   }
 }
 

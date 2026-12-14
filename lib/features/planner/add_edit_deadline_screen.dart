@@ -32,6 +32,7 @@ class _AddEditDeadlineScreenState extends ConsumerState<AddEditDeadlineScreen> {
   late Set<int> _reminderDays;
   bool _repeatUntilDue = false;
   bool _isSaving = false;
+  Deadline? _loadedDeadline;
 
   static const _dayLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   static const _dayValues = [1, 2, 3, 4, 5, 6, 7];
@@ -55,6 +56,7 @@ class _AddEditDeadlineScreenState extends ConsumerState<AddEditDeadlineScreen> {
         .where((d) => d.id == widget.deadlineId)
         .firstOrNull;
     if (deadline != null && mounted) {
+      _loadedDeadline = deadline;
       _titleController.text = deadline.title;
       _type = deadline.type;
       _subjectId = deadline.subjectId;
@@ -120,7 +122,9 @@ class _AddEditDeadlineScreenState extends ConsumerState<AddEditDeadlineScreen> {
             repeatUntilDue: _repeatUntilDue,
           );
           await db.deadlineDao.updateDeadline(updated);
-          // Reschedule or cancel notification after edit
+          // Clear every id from the previous configuration first, then
+          // reschedule (or leave cancelled) for the edited deadline.
+          await NotificationService().cancelAllForDeadline(existing);
           if (_hasReminder) {
             final scheduled = await NotificationService()
                 .scheduleDeadlineReminder(updated);
@@ -131,9 +135,6 @@ class _AddEditDeadlineScreenState extends ConsumerState<AddEditDeadlineScreen> {
                 ),
               );
             }
-          } else {
-            await NotificationService()
-                .cancelDeadlineReminder(existing.id);
           }
         }
       } else {
@@ -190,8 +191,14 @@ class _AddEditDeadlineScreenState extends ConsumerState<AddEditDeadlineScreen> {
 
     try {
       final db = ref.read(databaseProvider);
+      final deadline = _loadedDeadline ??
+          (await db.deadlineDao.watchAllDeadlines().first)
+              .where((d) => d.id == widget.deadlineId)
+              .firstOrNull;
+      if (deadline != null) {
+        await NotificationService().cancelAllForDeadline(deadline);
+      }
       await db.deadlineDao.deleteDeadline(widget.deadlineId!);
-      await NotificationService().cancelDeadlineReminder(widget.deadlineId!);
       if (mounted) context.pop();
     } catch (e) {
       if (mounted) {

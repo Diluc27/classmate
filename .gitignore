@@ -49,3 +49,11 @@ app.*.map.json
 
 # OMO local state and evidence
 /.omo/
+
+# Keystores and signing properties
+key.properties
+*.jks
+*.keystore
+
+# Gradle build reports (regenerable)
+/android/build/
