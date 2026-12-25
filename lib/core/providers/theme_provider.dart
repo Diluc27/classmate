@@ -8,16 +8,23 @@ import '../utils/constants.dart';
 
 export '../../shared/theme/theme_settings.dart';
 
+/// Optional synchronously preloaded [ThemeSettings] injected by `main()`
+/// so the very first Flutter frame matches the saved theme without flash.
+final preloadedThemeSettingsProvider = Provider<ThemeSettings?>((ref) => null);
+
 final themeSettingsProvider =
-    StateNotifierProvider<ThemeSettingsNotifier, ThemeSettings>(
-      (ref) => ThemeSettingsNotifier()..load(),
-    );
+    StateNotifierProvider<ThemeSettingsNotifier, ThemeSettings>((ref) {
+      final preloaded = ref.watch(preloadedThemeSettingsProvider);
+      final notifier = ThemeSettingsNotifier(initialSettings: preloaded);
+      if (preloaded == null) {
+        notifier.load();
+      }
+      return notifier;
+    });
 
 final themeModeProvider =
     StateNotifierProvider<ThemeModeNotifier, AppThemePreference>((ref) {
-      final mode = ref.watch(
-        themeSettingsProvider.select((s) => s.themeMode),
-      );
+      final mode = ref.watch(themeSettingsProvider.select((s) => s.themeMode));
       return ThemeModeNotifier(ref, initialMode: mode);
     });
 
@@ -25,39 +32,55 @@ class ThemeSettingsNotifier extends StateNotifier<ThemeSettings> {
   final bool Function() _systemReduceMotionReader;
   int _mutationVersion = 0;
 
-  ThemeSettingsNotifier({bool Function()? systemReduceMotionReader})
-    : _systemReduceMotionReader =
-          systemReduceMotionReader ?? _defaultSystemReduceMotion,
-      super(
-        ThemeSettings.defaultForSystem(
-          systemReduceMotion:
-              (systemReduceMotionReader ?? _defaultSystemReduceMotion)(),
-        ),
-      );
+  ThemeSettingsNotifier({
+    bool Function()? systemReduceMotionReader,
+    ThemeSettings? initialSettings,
+  }) : _systemReduceMotionReader =
+           systemReduceMotionReader ?? _defaultSystemReduceMotion,
+       super(
+         initialSettings ??
+             ThemeSettings.defaultForSystem(
+               systemReduceMotion:
+                   (systemReduceMotionReader ?? _defaultSystemReduceMotion)(),
+             ),
+       );
 
   static bool _defaultSystemReduceMotion() {
-    return PlatformDispatcher.instance.accessibilityFeatures.disableAnimations;
+    return PlatformDispatcher
+            .instance
+            .accessibilityFeatures
+            .disableAnimations ||
+        PlatformDispatcher.instance.accessibilityFeatures.reduceMotion;
+  }
+
+  /// Synchronously parses [ThemeSettings] from an already-resolved
+  /// [SharedPreferences] instance.
+  static ThemeSettings readFromPrefs(
+    SharedPreferences prefs, {
+    bool? systemReduceMotion,
+  }) {
+    final storedMotion = prefs.getString(prefMotionMode);
+    final systemReduced = systemReduceMotion ?? _defaultSystemReduceMotion();
+    return ThemeSettings(
+      themeMode: themePreferenceFromName(prefs.getString(prefThemeMode)),
+      accentPalette: AtenoAccentPalette.fromName(
+        prefs.getString(prefAccentPalette),
+      ),
+      useDynamicColor: prefs.getBool(prefUseDynamicColor) ?? false,
+      cornerStyle: AtenoCornerStyle.fromName(prefs.getString(prefCornerStyle)),
+      cardStyle: AtenoCardStyle.fromName(prefs.getString(prefCardStyle)),
+      density: AtenoDensity.fromName(prefs.getString(prefDensity)),
+      motion: storedMotion == null
+          ? (systemReduced ? MotionPreference.reduced : MotionPreference.full)
+          : MotionPreference.fromName(storedMotion),
+    );
   }
 
   Future<void> load({SharedPreferences? prefs}) async {
     final versionAtStart = _mutationVersion;
     final p = prefs ?? await SharedPreferences.getInstance();
     if (_mutationVersion != versionAtStart) return;
-    final storedMotion = p.getString(prefMotionMode);
-    final systemReduced = _systemReduceMotionReader();
-    state = ThemeSettings(
-      themeMode: themePreferenceFromName(p.getString(prefThemeMode)),
-      accentPalette: AtenoAccentPalette.fromName(
-        p.getString(prefAccentPalette),
-      ),
-      useDynamicColor: p.getBool(prefUseDynamicColor) ?? false,
-      cornerStyle: AtenoCornerStyle.fromName(p.getString(prefCornerStyle)),
-      cardStyle: AtenoCardStyle.fromName(p.getString(prefCardStyle)),
-      density: AtenoDensity.fromName(p.getString(prefDensity)),
-      motion: storedMotion == null
-          ? (systemReduced ? MotionPreference.reduced : MotionPreference.full)
-          : MotionPreference.fromName(storedMotion),
-    );
+    state = readFromPrefs(p, systemReduceMotion: _systemReduceMotionReader());
   }
 
   Future<void> setThemeMode(AppThemePreference preference) async {

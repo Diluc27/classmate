@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -10,6 +11,8 @@ import 'package:drift/drift.dart' hide Column;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../core/app_update/app_update.dart';
+import '../../core/app_update/app_update_host.dart';
 import '../../core/services/android_share_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/reminder_guardian.dart';
@@ -17,6 +20,7 @@ import '../../core/providers/theme_provider.dart';
 import '../../core/utils/navigation.dart';
 import '../../features/debug/design_gallery_screen.dart';
 import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
 import '../../core/utils/constants.dart';
 import '../../core/providers/database_provider.dart';
 import '../../core/services/session_generator.dart';
@@ -69,6 +73,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     _loadSettings();
     _loadLectureConfig();
     _checkNotificationPermission();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(
+          ref
+              .read(appUpdateControllerProvider.notifier)
+              .loadInstalledInfoOnly(),
+        );
+      }
+    });
   }
 
   @override
@@ -491,6 +504,90 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     await ref.read(themeSettingsProvider.notifier).setMotion(selected);
   }
 
+  Future<void> _checkForUpdates() async {
+    final updateStateBefore = ref.read(appUpdateControllerProvider);
+    final controller = ref.read(appUpdateControllerProvider.notifier);
+    if (updateStateBefore.hasActiveUpdateFlow) {
+      controller.showPendingDialog();
+      return;
+    }
+    final result = await controller.checkForUpdates(manual: true);
+    if (!mounted) return;
+    final updateState = ref.read(appUpdateControllerProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (result != null && result.decision == AppUpdateDecision.none) {
+      final latest = updateState.latestCheckedManifest?.displayVersion;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            latest != null
+                ? 'You are on the latest version (checked: $latest).'
+                : 'You are on the latest version.',
+          ),
+        ),
+      );
+    } else if (updateState.status == AppUpdateCheckStatus.error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            updateState.errorMessage ?? 'Could not check for updates.',
+          ),
+        ),
+      );
+    }
+  }
+
+  String _formatInstalledVersion(InstalledAppInfo? installed) {
+    final String version = installed?.versionName ?? '1.0.0';
+    final int code = installed?.versionCode ?? 1;
+    final String? commit = ref.read(appUpdateConfigProvider).buildCommit;
+    if (commit != null && commit.isNotEmpty) {
+      return 'v$version (build $code · $commit)';
+    }
+    return 'v$version (build $code)';
+  }
+
+  String _buildUpdateSubtitle(AppUpdateControllerState updateState) {
+    final String base = _formatInstalledVersion(updateState.installed);
+    if (updateState.phase == AppUpdatePhase.downloading) {
+      final int? total =
+          updateState.totalBytes ??
+          updateState.pendingResult?.manifest?.sizeBytes;
+      if (total != null && total > 0) {
+        final int pct = ((updateState.receivedBytes / total) * 100)
+            .clamp(0, 100)
+            .round();
+        return '$base · Downloading update… $pct%';
+      }
+      return '$base · Downloading update…';
+    }
+    if (updateState.phase == AppUpdatePhase.verifying) {
+      return '$base · Verifying update…';
+    }
+    if (updateState.phase == AppUpdatePhase.permissionRequired ||
+        updateState.phase == AppUpdatePhase.readyToInstall ||
+        updateState.phase == AppUpdatePhase.installCancelled) {
+      final ver =
+          updateState.pendingResult?.manifest?.displayVersion ?? 'update';
+      return '$base · Ready to install $ver';
+    }
+    return switch (updateState.status) {
+      AppUpdateCheckStatus.checking => '$base · Checking GitHub Releases…',
+      AppUpdateCheckStatus.upToDate =>
+        updateState.latestCheckedManifest != null
+            ? '$base · Up to date (${updateState.latestCheckedManifest!.displayVersion})'
+            : '$base · Up to date',
+      AppUpdateCheckStatus.updateAvailable =>
+        updateState.pendingResult?.manifest != null
+            ? '$base · Update available: ${updateState.pendingResult!.manifest!.displayVersion}'
+            : '$base · Update available',
+      AppUpdateCheckStatus.error =>
+        '$base · ${updateState.errorMessage ?? 'Check failed'}',
+      AppUpdateCheckStatus.idle => '$base · Tap to check for updates',
+    };
+  }
+
   Future<void> _importData() async {
     // Read JSON from clipboard
     final clipboardData = await Clipboard.getData(Clipboard.kTextPlain);
@@ -695,6 +792,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     await prefs.remove(prefCardStyle);
     await prefs.remove(prefDensity);
     await prefs.remove(prefMotionMode);
+    await prefs.remove(prefUpdateIncludePrereleases);
+    await prefs.remove(prefUpdateLastCheckMs);
+    await prefs.remove(prefUpdateDismissedTag);
+    await prefs.remove(prefUpdateLastInstalledTag);
 
     if (!mounted) return;
     ScaffoldMessenger.of(
@@ -706,6 +807,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     ref.invalidate(databaseProvider);
     ref.invalidate(themeSettingsProvider);
     ref.invalidate(themeModeProvider);
+    ref.invalidate(appUpdateControllerProvider);
   }
 
   Future<void> _exportData() async {
@@ -990,14 +1092,54 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
             onTap: _exportData,
           ),
           _SettingTile(
-            title: 'About',
-            subtitle: 'Ateno v1.0.0',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => showAboutDialog(
-              context: context,
-              applicationName: 'Ateno',
-              applicationVersion: '1.0.0',
+            title: 'Check for updates',
+            subtitle: _buildUpdateSubtitle(
+              ref.watch(appUpdateControllerProvider),
             ),
+            trailing:
+                ref.watch(appUpdateControllerProvider).status ==
+                    AppUpdateCheckStatus.checking
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right),
+            onTap: _checkForUpdates,
+          ),
+          _SettingTile(
+            title: 'Include prereleases',
+            subtitle: 'Check master prerelease builds on GitHub',
+            trailing: Switch(
+              value: ref.watch(appUpdateControllerProvider).includePrereleases,
+              onChanged: (v) => ref
+                  .read(appUpdateControllerProvider.notifier)
+                  .setIncludePrereleases(v),
+            ),
+            onTap: () {
+              final current = ref
+                  .read(appUpdateControllerProvider)
+                  .includePrereleases;
+              ref
+                  .read(appUpdateControllerProvider.notifier)
+                  .setIncludePrereleases(!current);
+            },
+          ),
+          _SettingTile(
+            title: 'About',
+            subtitle:
+                'Ateno ${_formatInstalledVersion(ref.watch(appUpdateControllerProvider).installed)}',
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              final installed = ref.read(appUpdateControllerProvider).installed;
+              final ver = installed?.versionName ?? '1.0.0';
+              final code = installed?.versionCode ?? 1;
+              showAboutDialog(
+                context: context,
+                applicationName: 'Ateno',
+                applicationVersion: '$ver (build $code)',
+              );
+            },
           ),
 
           const Divider(),
@@ -1156,6 +1298,7 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 28, 16, 10),
       child: Row(
@@ -1164,7 +1307,7 @@ class _SectionHeader extends StatelessWidget {
             width: 4,
             height: 14,
             decoration: BoxDecoration(
-              color: AppColors.primary,
+              color: tokens.primary,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -1175,7 +1318,7 @@ class _SectionHeader extends StatelessWidget {
               fontFamily: 'Inter',
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: AppColors.textMuted,
+              color: tokens.textMuted,
               letterSpacing: 1.2,
             ),
           ),
@@ -1200,6 +1343,7 @@ class _SettingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       title: Text(
@@ -1208,6 +1352,7 @@ class _SettingTile extends StatelessWidget {
           fontFamily: 'Inter',
           fontSize: 15,
           fontWeight: FontWeight.w500,
+          color: tokens.textPrimary,
         ),
       ),
       subtitle: Padding(
@@ -1217,7 +1362,7 @@ class _SettingTile extends StatelessWidget {
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 13,
-            color: AppColors.textMuted,
+            color: tokens.textMuted,
           ),
         ),
       ),

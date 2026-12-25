@@ -1,256 +1,476 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/providers/theme_provider.dart';
+import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
+
+/// Cold-start (and optional Design Gallery preview) opening animation for Ateno.
+///
+/// Design & lifecycle contract:
+/// - Matches the active [AtenoTokens] surface (`#F8FAFC` Light, `#0F172A` Dark,
+///   `#000000` AMOLED) and accent palette from frame 1 so there is no white flash
+///   or jump after the Android native splash window.
+/// - Runs on cold start only (`initialLocation: '/splash'`); warm resume never
+///   navigates back to `/splash`.
+/// - Respects [ThemeSettings.motion] and OS reduce-motion / disable-animations
+///   accessibility settings cleanly.
 class SplashScreen extends ConsumerStatefulWidget {
-  const SplashScreen({super.key});
+  const SplashScreen({
+    super.key,
+    this.isPreview = false,
+    this.onCompleted,
+    this.durationOverride,
+  });
+
+  /// When true (Design Gallery preview), shows a non-trapping close control
+  /// and calls [onCompleted] instead of routing via `GoRouter`.
+  final bool isPreview;
+
+  /// Optional callback invoked when the opening animation completes.
+  final VoidCallback? onCompleted;
+
+  /// Optional duration override for testing.
+  final Duration? durationOverride;
 
   @override
   ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
 class _SplashScreenState extends ConsumerState<SplashScreen>
-    with TickerProviderStateMixin {
-  late final AnimationController _mainController;
-  late final AnimationController _pulseController;
-  late final Animation<double> _scaleAnim;
-  late final Animation<double> _fadeInAnim;
-  late final Animation<double> _fadeOutAnim;
-  late final Animation<double> _textFadeAnim;
-  late final Animation<Offset> _textSlideAnim;
-  late final Animation<double> _glowAnim;
+    with SingleTickerProviderStateMixin {
+  static const Duration _fullDuration = Duration(milliseconds: 1250);
+  static const Duration _reducedDuration = Duration(milliseconds: 280);
+  static const Duration _previewOffDuration = Duration(milliseconds: 450);
+
+  late final AnimationController _controller;
+  MotionPreference _effectiveMotion = MotionPreference.full;
+  bool _hasStarted = false;
+  bool _hasFinished = false;
+  Timer? _previewOffTimer;
 
   @override
   void initState() {
     super.initState();
+    _controller = AnimationController(vsync: this, duration: _fullDuration);
+    _controller.addStatusListener(_handleStatusChanged);
+  }
 
-    final reducedMotion =
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures
-            .reduceMotion;
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_hasStarted) return;
+    _hasStarted = true;
 
-    if (reducedMotion) {
-      _pulseController = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 150),
-      );
-      _glowAnim =
-          Tween<double>(begin: 0.0, end: 0.0).animate(_pulseController);
-      _mainController = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 150),
-      );
-      _fadeInAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
-        CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
-      );
-      _fadeOutAnim = Tween<double>(begin: 1.0, end: 1.0).animate(
-        CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
-      );
-      _scaleAnim = Tween<double>(begin: 1.0, end: 1.0).animate(
-        CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
-      );
-      _textFadeAnim = Tween<double>(begin: 1.0, end: 1.0).animate(
-        CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
-      );
-      _textSlideAnim =
-          Tween<Offset>(begin: Offset.zero, end: Offset.zero).animate(
-        CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
-      );
-      _mainController.addStatusListener((status) {
-        if (status == AnimationStatus.completed && mounted) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            context.go('/home');
-          });
-        }
-      });
-      _mainController.forward();
+    final userMotion = ref.read(themeSettingsProvider).motion;
+    var resolved = AtenoMotionTokens.resolveEffective(
+      context,
+      overridePreference: userMotion,
+    );
+    final platformFeatures =
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
+    if (resolved != MotionPreference.off &&
+        (platformFeatures.reduceMotion || platformFeatures.disableAnimations)) {
+      resolved = MotionPreference.reduced;
+    }
+    _effectiveMotion = resolved;
+
+    if (resolved == MotionPreference.off) {
+      _controller.value = 1.0;
+      if (widget.isPreview) {
+        _previewOffTimer = Timer(_previewOffDuration, _finish);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
+      }
       return;
     }
 
-    // Pulse controller for glow ring
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
-    _glowAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-    _pulseController.repeat(reverse: true);
+    _controller.duration =
+        widget.durationOverride ??
+        (resolved == MotionPreference.reduced
+            ? _reducedDuration
+            : _fullDuration);
+    _controller.forward(from: 0.0);
+  }
 
-    // Main controller: 1200ms total
-    _mainController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    );
+  void _handleStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
+    }
+  }
 
-    // Icon: scale 0.6→1.0 with easeOutBack (0-350ms)
-    _scaleAnim = Tween<double>(begin: 0.6, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _mainController,
-        curve: const Interval(0.0, 0.3, curve: Curves.easeOutBack),
-      ),
-    );
-
-    // Icon: fade-in 0→1 (0-250ms)
-    _fadeInAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _mainController,
-        curve: const Interval(0.0, 0.2, curve: Curves.easeOut),
-      ),
-    );
-
-    // Text: fade in + slide up (200-500ms)
-    _textFadeAnim = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _mainController,
-        curve: const Interval(0.2, 0.45, curve: Curves.easeOut),
-      ),
-    );
-    _textSlideAnim =
-        Tween<Offset>(begin: const Offset(0, 0.5), end: Offset.zero).animate(
-      CurvedAnimation(
-        parent: _mainController,
-        curve: const Interval(0.2, 0.45, curve: Curves.easeOutCubic),
-      ),
-    );
-
-    // Crossfade-out (850-1200ms)
-    _fadeOutAnim = Tween<double>(begin: 1.0, end: 0.0).animate(
-      CurvedAnimation(
-        parent: _mainController,
-        curve: const Interval(0.7, 1.0, curve: Curves.easeOut),
-      ),
-    );
-
-    _mainController.addStatusListener((status) {
-      if (status == AnimationStatus.completed && mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          context.go('/home');
-        });
-      }
-    });
-
-    _mainController.forward();
+  void _finish() {
+    if (!mounted || _hasFinished) return;
+    _hasFinished = true;
+    final callback = widget.onCompleted;
+    if (callback != null) {
+      callback();
+      return;
+    }
+    if (!widget.isPreview) {
+      context.go('/home');
+    }
   }
 
   @override
   void dispose() {
-    _mainController.dispose();
-    _pulseController.dispose();
+    _previewOffTimer?.cancel();
+    _controller.removeStatusListener(_handleStatusChanged);
+    _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
+    final isDark = tokens.mode != AppColorMode.light;
+    final iconAsset = isDark
+        ? 'assets/icon/icon_dark.png'
+        : 'assets/icon/icon_light.png';
+    final emphasizedDecel = tokens.motion.emphasizedDecelerate;
+    final isReducedOrOff = _effectiveMotion != MotionPreference.full;
+
     return Scaffold(
-      body: AnimatedBuilder(
-        animation: Listenable.merge([_mainController, _pulseController]),
-        builder: (context, child) {
-          return Container(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFF2563EB),
-                  Color(0xFF1D4ED8),
-                  Color(0xFF7C3AED),
-                ],
-                stops: [0.0, 0.5, 1.0],
-              ),
-            ),
-            child: Opacity(
-              opacity: _fadeOutAnim.value,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // Pulsing glow ring behind icon
-                    Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Outer glow ring
-                        Container(
-                          width: 140 + (20 * _glowAnim.value),
-                          height: 140 + (20 * _glowAnim.value),
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: Colors.white.withValues(
-                                  alpha: 0.15 + 0.1 * _glowAnim.value),
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                        // Inner glow
-                        Container(
-                          width: 130,
-                          height: 130,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.white.withValues(
-                                    alpha: 0.1 * _glowAnim.value),
-                                blurRadius: 30,
-                                spreadRadius: 5,
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Icon
-                        Transform.scale(
-                          scale: _scaleAnim.value,
-                          child: Opacity(
-                            opacity: _fadeInAnim.value,
-                            child: Image.asset(
-                              'assets/icon/icon_light.png',
-                              width: 110,
-                              height: 110,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    // App name with slide-up fade-in
-                    SlideTransition(
-                      position: _textSlideAnim,
-                      child: Opacity(
-                        opacity: _textFadeAnim.value,
+      backgroundColor: tokens.surface,
+      body: Semantics(
+        label: widget.isPreview
+            ? 'Ateno opening animation preview'
+            : 'Ateno is loading',
+        container: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) {
+                final double raw = isReducedOrOff
+                    ? 1.0
+                    : _controller.value.clamp(0.0, 1.0);
+
+                // Under reduced/off motion, render the static lockup at full
+                // clarity immediately without sliding, orbital rotation, or glow.
+                final double ringProgress = isReducedOrOff
+                    ? 1.0
+                    : emphasizedDecel.transform(
+                        ((raw - 0.06) / 0.56).clamp(0.0, 1.0),
+                      );
+                final double haloProgress = isReducedOrOff
+                    ? 0.65
+                    : Curves.easeOutCubic.transform(
+                        (raw / 0.45).clamp(0.0, 1.0),
+                      );
+                final double settleBreath = isReducedOrOff
+                    ? 0.0
+                    : math.sin(((raw - 0.58) / 0.42).clamp(0.0, 1.0) * math.pi);
+                final double emblemScale = isReducedOrOff
+                    ? 1.0
+                    : (0.94 +
+                          0.06 *
+                              emphasizedDecel.transform(
+                                (raw / 0.36).clamp(0.0, 1.0),
+                              ));
+                final double emblemLift = isReducedOrOff
+                    ? 0.0
+                    : -8.0 *
+                          emphasizedDecel.transform(
+                            ((raw - 0.10) / 0.40).clamp(0.0, 1.0),
+                          );
+                final double wordmarkT = isReducedOrOff
+                    ? (widget.isPreview ||
+                              _effectiveMotion == MotionPreference.off
+                          ? 1.0
+                          : Curves.easeOut.transform(
+                              (_controller.value / 0.85).clamp(0.0, 1.0),
+                            ))
+                    : emphasizedDecel.transform(
+                        ((raw - 0.18) / 0.38).clamp(0.0, 1.0),
+                      );
+                final double ruleT = isReducedOrOff
+                    ? 1.0
+                    : emphasizedDecel.transform(
+                        ((raw - 0.28) / 0.36).clamp(0.0, 1.0),
+                      );
+                final double subtitleT = isReducedOrOff
+                    ? wordmarkT
+                    : emphasizedDecel.transform(
+                        ((raw - 0.32) / 0.36).clamp(0.0, 1.0),
+                      );
+                final double exitSettleScale = isReducedOrOff
+                    ? 1.0
+                    : (1.0 -
+                          0.015 *
+                              Curves.easeInOut.transform(
+                                ((raw - 0.84) / 0.16).clamp(0.0, 1.0),
+                              ));
+
+                return Container(
+                  color: tokens.surface,
+                  child: SafeArea(
+                    child: Center(
+                      child: Transform.scale(
+                        scale: exitSettleScale,
                         child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              'Ateno',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 32,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                                letterSpacing: -0.5,
+                            Transform.translate(
+                              offset: Offset(0, emblemLift),
+                              child: SizedBox(
+                                width: 176,
+                                height: 176,
+                                child: Stack(
+                                  alignment: Alignment.center,
+                                  children: [
+                                    ExcludeSemantics(
+                                      child: RepaintBoundary(
+                                        child: CustomPaint(
+                                          size: const Size(176, 176),
+                                          painter: AtenoOpeningPainter(
+                                            primary: tokens.primary,
+                                            accent: tokens.accent,
+                                            borderSubtle: tokens.borderSubtle,
+                                            isAmoled:
+                                                tokens.mode ==
+                                                AppColorMode.amoled,
+                                            ringProgress: ringProgress,
+                                            haloProgress: haloProgress,
+                                            breath: settleBreath,
+                                            showMotionFlourish: !isReducedOrOff,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Transform.scale(
+                                      scale: emblemScale,
+                                      child: Container(
+                                        width: 96,
+                                        height: 96,
+                                        decoration: BoxDecoration(
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
+                                          boxShadow:
+                                              tokens.mode == AppColorMode.amoled
+                                              ? null
+                                              : [
+                                                  BoxShadow(
+                                                    color: tokens.primary
+                                                        .withValues(
+                                                          alpha: isDark
+                                                              ? 0.24
+                                                              : 0.14,
+                                                        ),
+                                                    blurRadius: 24,
+                                                    offset: const Offset(0, 8),
+                                                    spreadRadius: -4,
+                                                  ),
+                                                ],
+                                        ),
+                                        clipBehavior: Clip.antiAlias,
+                                        child: Image.asset(
+                                          iconAsset,
+                                          width: 96,
+                                          height: 96,
+                                          fit: BoxFit.cover,
+                                          excludeFromSemantics: true,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Text(
-                              'Your Student Planner',
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 14,
-                                fontWeight: FontWeight.w400,
-                                color: Colors.white.withValues(alpha: 0.8),
-                                letterSpacing: 1.5,
+                            const SizedBox(height: 18),
+                            Transform.translate(
+                              offset: Offset(
+                                0,
+                                isReducedOrOff ? 0 : (1.0 - wordmarkT) * 14.0,
+                              ),
+                              child: Opacity(
+                                opacity: wordmarkT,
+                                child: Text(
+                                  'Ateno',
+                                  style: tokens.typography.displayLarge
+                                      .copyWith(
+                                        fontSize: 32,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: -0.6,
+                                        color: tokens.textPrimary,
+                                      ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            ExcludeSemantics(
+                              child: Container(
+                                width: 40 * ruleT,
+                                height: 2.5,
+                                decoration: BoxDecoration(
+                                  gradient: tokens.primaryGradient,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Transform.translate(
+                              offset: Offset(
+                                0,
+                                isReducedOrOff ? 0 : (1.0 - subtitleT) * 10.0,
+                              ),
+                              child: Opacity(
+                                opacity: subtitleT,
+                                child: Text(
+                                  'YOUR STUDENT PLANNER',
+                                  style: tokens.typography.labelSmall.copyWith(
+                                    letterSpacing: 1.8,
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.textMuted,
+                                  ),
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  ],
+                  ),
+                );
+              },
+            ),
+            if (widget.isPreview)
+              Positioned(
+                top: 12,
+                right: 12,
+                child: SafeArea(
+                  child: IconButton(
+                    tooltip: 'Close preview',
+                    onPressed: _finish,
+                    icon: Icon(
+                      Icons.close_rounded,
+                      color: tokens.textSecondary,
+                    ),
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+          ],
+        ),
       ),
     );
+  }
+}
+
+/// Renders Ateno's restrained ambient radial glow, architectural ring marks,
+/// and sweeping orbital progress arc tuned to [AtenoTokens].
+class AtenoOpeningPainter extends CustomPainter {
+  const AtenoOpeningPainter({
+    required this.primary,
+    required this.accent,
+    required this.borderSubtle,
+    required this.isAmoled,
+    required this.ringProgress,
+    required this.haloProgress,
+    required this.breath,
+    required this.showMotionFlourish,
+  });
+
+  final Color primary;
+  final Color accent;
+  final Color borderSubtle;
+  final bool isAmoled;
+  final double ringProgress;
+  final double haloProgress;
+  final double breath;
+  final bool showMotionFlourish;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset center = size.center(Offset.zero);
+    final double radius = size.width * 0.42;
+
+    // Subtle ambient radial halo behind the emblem.
+    final double glowAlpha =
+        (isAmoled ? 0.14 : 0.16) * haloProgress + (0.04 * breath);
+    final Paint glowPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          primary.withValues(alpha: glowAlpha.clamp(0.0, 0.25)),
+          accent.withValues(alpha: (glowAlpha * 0.45).clamp(0.0, 0.14)),
+          Colors.transparent,
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(Rect.fromCircle(center: center, radius: size.width * 0.5));
+    canvas.drawCircle(center, size.width * 0.5, glowPaint);
+
+    // Subtle architectural guide circle & compass tick marks.
+    final Paint guidePaint = Paint()
+      ..color = borderSubtle.withValues(alpha: 0.45 * haloProgress)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+    canvas.drawCircle(center, radius, guidePaint);
+
+    final Paint tickPaint = Paint()
+      ..color = borderSubtle.withValues(alpha: 0.65 * haloProgress)
+      ..strokeWidth = 1.2
+      ..strokeCap = StrokeCap.round;
+    for (int i = 0; i < 4; i++) {
+      final double angle = (math.pi / 2) * i;
+      final Offset p1 = Offset(
+        center.dx + math.cos(angle) * (radius - 3),
+        center.dy + math.sin(angle) * (radius - 3),
+      );
+      final Offset p2 = Offset(
+        center.dx + math.cos(angle) * (radius + 4),
+        center.dy + math.sin(angle) * (radius + 4),
+      );
+      canvas.drawLine(p1, p2, tickPaint);
+    }
+
+    if (ringProgress <= 0) return;
+
+    // Sweeping progress-ring arc inspired by Ateno's ProgressRing motif.
+    const double startAngle = -math.pi * 0.5;
+    final double sweepAngle = math.pi * 2.0 * 0.86 * ringProgress;
+    final Rect arcRect = Rect.fromCircle(center: center, radius: radius);
+
+    final Paint arcPaint = Paint()
+      ..shader = LinearGradient(
+        colors: [primary, accent],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(arcRect)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(arcRect, startAngle, sweepAngle, false, arcPaint);
+
+    if (showMotionFlourish && ringProgress > 0.05) {
+      final double tipAngle = startAngle + sweepAngle;
+      final Offset tip = Offset(
+        center.dx + math.cos(tipAngle) * radius,
+        center.dy + math.sin(tipAngle) * radius,
+      );
+      final Paint tipGlow = Paint()
+        ..color = accent.withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
+      canvas.drawCircle(tip, 4.5, tipGlow);
+      final Paint tipDot = Paint()..color = accent;
+      canvas.drawCircle(tip, 2.6, tipDot);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant AtenoOpeningPainter oldDelegate) {
+    return oldDelegate.primary != primary ||
+        oldDelegate.accent != accent ||
+        oldDelegate.borderSubtle != borderSubtle ||
+        oldDelegate.isAmoled != isAmoled ||
+        oldDelegate.ringProgress != ringProgress ||
+        oldDelegate.haloProgress != haloProgress ||
+        oldDelegate.breath != breath ||
+        oldDelegate.showMotionFlourish != showMotionFlourish;
   }
 }
