@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/providers/theme_provider.dart';
+import '../../features/splash/splash_screen.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/theme/app_theme.dart';
 import '../../shared/theme/ateno_tokens.dart';
@@ -70,6 +71,7 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
         padding: const EdgeInsets.only(bottom: 36),
         children: [
           _buildControls(context, liveSettings),
+          _buildOpeningAnimationPreview(context, liveSettings),
           _GalleryModeSection(
             title: 'Light Mode',
             mode: AppColorMode.light,
@@ -251,6 +253,72 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
             Text(
               'System reduce-motion: ${systemReduceMotion ? 'ON' : 'OFF'} · Effective: ${effectiveMotion.label}',
               style: tokens.typography.bodyMedium,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOpeningAnimationPreview(
+    BuildContext context,
+    ThemeSettings settings,
+  ) {
+    final tokens = AtenoTokens.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        tokens.spacing.md,
+        0,
+        tokens.spacing.md,
+        tokens.spacing.xs,
+      ),
+      child: AtenoCard(
+        padding: EdgeInsets.all(tokens.spacing.sm),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Opening Animation',
+                    style: tokens.typography.titleMedium,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Cold-start crest reveal · Active theme, accent & ${settings.motion.label.toLowerCase()} motion',
+                    style: tokens.typography.bodyMedium,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              onPressed: () {
+                final routeDuration =
+                    AtenoMotionTokens.resolveEffective(context) ==
+                        MotionPreference.off
+                    ? Duration.zero
+                    : const Duration(milliseconds: 200);
+                Navigator.of(context, rootNavigator: true).push(
+                  PageRouteBuilder<void>(
+                    transitionDuration: routeDuration,
+                    reverseTransitionDuration: routeDuration,
+                    pageBuilder: (modalContext, animation, secondary) {
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SplashScreen(
+                          isPreview: true,
+                          onCompleted: () =>
+                              Navigator.of(modalContext).maybePop(),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
+              label: const Text('Replay'),
             ),
           ],
         ),

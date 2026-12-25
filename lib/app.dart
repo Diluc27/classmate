@@ -93,6 +93,8 @@ class AtenoApp extends ConsumerStatefulWidget {
 
 class _AtenoAppState extends ConsumerState<AtenoApp>
     with WidgetsBindingObserver {
+  late final GoRouter _router;
+
   @override
   void initState() {
     super.initState();
@@ -100,6 +102,7 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
     _branchRouteDepths.fillRange(0, _branchRouteDepths.length, 0);
     _branchRouteRefresh.value = 0;
     shellOverlayDepth.value = 0;
+    _router = _createAtenoRouter();
 
     // Deferred cleanup of expired recurring notifications
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -124,6 +127,7 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _router.dispose();
     super.dispose();
   }
 
@@ -184,7 +188,7 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
   }
 }
 
-final _router = GoRouter(
+GoRouter _createAtenoRouter() => GoRouter(
   initialLocation: '/splash',
   routes: [
     GoRoute(
@@ -198,8 +202,30 @@ final _router = GoRouter(
         builder: (context, state) => const DesignGalleryScreen(),
       ),
     StatefulShellRoute.indexedStack(
-      builder: (context, state, navigationShell) =>
-          _RootShell(navigationShell: navigationShell),
+      pageBuilder: (context, state, navigationShell) {
+        final effectiveMotion = AtenoMotionTokens.resolveEffective(context);
+        final Duration fadeDuration = switch (effectiveMotion) {
+          MotionPreference.off => Duration.zero,
+          MotionPreference.reduced => const Duration(milliseconds: 150),
+          MotionPreference.full => const Duration(milliseconds: 250),
+        };
+        return CustomTransitionPage<void>(
+          key: state.pageKey,
+          transitionDuration: fadeDuration,
+          reverseTransitionDuration: fadeDuration,
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            if (fadeDuration == Duration.zero) return child;
+            return FadeTransition(
+              opacity: CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+              ),
+              child: child,
+            );
+          },
+          child: _RootShell(navigationShell: navigationShell),
+        );
+      },
       branches: [
         // ── Home tab ──
         StatefulShellBranch(
