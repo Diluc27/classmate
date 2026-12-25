@@ -17,6 +17,7 @@ import '../../core/providers/theme_provider.dart';
 import '../../core/utils/navigation.dart';
 import '../../features/debug/design_gallery_screen.dart';
 import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
 import '../../core/utils/constants.dart';
 import '../../core/providers/database_provider.dart';
 import '../../core/services/session_generator.dart';
@@ -1156,6 +1157,7 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 28, 16, 10),
       child: Row(
@@ -1164,7 +1166,7 @@ class _SectionHeader extends StatelessWidget {
             width: 4,
             height: 14,
             decoration: BoxDecoration(
-              color: AppColors.primary,
+              color: tokens.primary,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -1175,7 +1177,7 @@ class _SectionHeader extends StatelessWidget {
               fontFamily: 'Inter',
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: AppColors.textMuted,
+              color: tokens.textMuted,
               letterSpacing: 1.2,
             ),
           ),
@@ -1200,6 +1202,7 @@ class _SettingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       title: Text(
@@ -1208,6 +1211,7 @@ class _SettingTile extends StatelessWidget {
           fontFamily: 'Inter',
           fontSize: 15,
           fontWeight: FontWeight.w500,
+          color: tokens.textPrimary,
         ),
       ),
       subtitle: Padding(
@@ -1217,7 +1221,7 @@ class _SettingTile extends StatelessWidget {
           style: TextStyle(
             fontFamily: 'Inter',
             fontSize: 13,
-            color: AppColors.textMuted,
+            color: tokens.textMuted,
           ),
         ),
       ),

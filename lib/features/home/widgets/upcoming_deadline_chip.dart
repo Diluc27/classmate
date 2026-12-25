@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/app_colors.dart';
+import '../../../shared/theme/ateno_tokens.dart';
 import '../../../shared/widgets/animated_entrance.dart';
+import '../../../core/providers/theme_provider.dart';
 import '../../../core/utils/date_utils.dart' as app_utils;
 import '../../../core/utils/navigation.dart';
 import '../../../core/utils/constants.dart';
@@ -25,6 +27,8 @@ class UpcomingDeadlineChip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     return GestureDetector(
       onTap: () => _editDeadline(context),
       onLongPressStart: (details) =>
@@ -76,7 +80,9 @@ class UpcomingDeadlineChip extends ConsumerWidget {
                         Text(
                           isOverdue
                               ? 'Overdue'
-                              : app_utils.AppDateUtils.daysRemaining(deadline.dueDate),
+                              : app_utils.AppDateUtils.daysRemaining(
+                                  deadline.dueDate,
+                                ),
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12,
@@ -227,7 +233,8 @@ class _TypeBadge extends StatelessWidget {
       ),
       child: Text(
         type[0].toUpperCase() + type.substring(1),
-        style: TextStyle(fontFamily: 'Inter', 
+        style: TextStyle(
+          fontFamily: 'Inter',
           fontSize: 10,
           fontWeight: FontWeight.w600,
           color: AppColors.primary,

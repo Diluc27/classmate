@@ -29,9 +29,7 @@ class DesignGalleryScreen extends ConsumerStatefulWidget {
 class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
   double _sampleProgress = 0.78;
   int _sampleCount = 42;
-  AtenoAccentPalette? _previewAccent;
-  AtenoCornerStyle? _previewCorners;
-  MotionPreference? _previewMotion;
+  int _motionReplayTick = 0;
 
   void _cycleSampleValues() {
     setState(() {
@@ -39,17 +37,23 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
           ? 0.48
           : (_sampleProgress + 0.14).clamp(0.0, 1.0);
       _sampleCount = _sampleCount >= 95 ? 18 : _sampleCount + 13;
+      _motionReplayTick++;
     });
+  }
+
+  static String _shortThemeLabel(AppThemePreference preference) {
+    return switch (preference) {
+      AppThemePreference.system => 'System',
+      AppThemePreference.light => 'Light',
+      AppThemePreference.dark => 'Dark',
+      AppThemePreference.amoled => 'AMOLED',
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final liveSettings = ref.watch(themeSettingsProvider);
-    final previewSettings = liveSettings.copyWith(
-      accentPalette: _previewAccent ?? liveSettings.accentPalette,
-      cornerStyle: _previewCorners ?? liveSettings.cornerStyle,
-      motion: _previewMotion ?? liveSettings.motion,
-    );
+    final tokens = AtenoTokens.of(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -65,29 +69,35 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 36),
         children: [
-          _buildControls(context, previewSettings),
+          _buildControls(context, liveSettings),
           _GalleryModeSection(
             title: 'Light Mode',
             mode: AppColorMode.light,
-            settings: previewSettings,
+            activeMode: tokens.mode,
+            settings: liveSettings,
             sampleProgress: _sampleProgress,
             sampleCount: _sampleCount,
+            motionReplayTick: _motionReplayTick,
             onBumpValues: _cycleSampleValues,
           ),
           _GalleryModeSection(
             title: 'Dark Mode',
             mode: AppColorMode.dark,
-            settings: previewSettings,
+            activeMode: tokens.mode,
+            settings: liveSettings,
             sampleProgress: _sampleProgress,
             sampleCount: _sampleCount,
+            motionReplayTick: _motionReplayTick,
             onBumpValues: _cycleSampleValues,
           ),
           _GalleryModeSection(
             title: 'AMOLED Mode',
             mode: AppColorMode.amoled,
-            settings: previewSettings,
+            activeMode: tokens.mode,
+            settings: liveSettings,
             sampleProgress: _sampleProgress,
             sampleCount: _sampleCount,
+            motionReplayTick: _motionReplayTick,
             onBumpValues: _cycleSampleValues,
           ),
         ],
@@ -97,21 +107,87 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
 
   Widget _buildControls(BuildContext context, ThemeSettings settings) {
     final tokens = AtenoTokens.of(context);
+    final notifier = ref.read(themeSettingsProvider.notifier);
+    final systemReduceMotion =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final effectiveMotion = AtenoMotionTokens.resolveEffective(context);
+
     return Padding(
-      padding: EdgeInsets.all(tokens.spacing.md),
+      padding: EdgeInsets.fromLTRB(
+        tokens.spacing.md,
+        tokens.spacing.xs,
+        tokens.spacing.md,
+        tokens.spacing.xs,
+      ),
       child: AtenoCard(
-        style: AtenoCardStyle.tonal,
+        padding: EdgeInsets.all(tokens.spacing.sm),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Live Preview Controls', style: tokens.typography.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Theme & Design Controls',
+                        style: tokens.typography.titleMedium,
+                      ),
+                      Text(
+                        'App-wide · Persisted · ${themeModeLabel(settings.themeMode)}',
+                        style: tokens.typography.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() => _motionReplayTick++);
+                    notifier.reset();
+                  },
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                  label: const Text('Reset'),
+                ),
+              ],
+            ),
+            SizedBox(height: tokens.spacing.xs),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<AppThemePreference>(
+                showSelectedIcon: false,
+                style: const ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                segments: AppThemePreference.values
+                    .map(
+                      (pref) => ButtonSegment<AppThemePreference>(
+                        value: pref,
+                        label: Text(_shortThemeLabel(pref)),
+                      ),
+                    )
+                    .toList(),
+                selected: {settings.themeMode},
+                onSelectionChanged: (selection) {
+                  if (selection.isNotEmpty) {
+                    notifier.setThemeMode(selection.first);
+                  }
+                },
+              ),
+            ),
             SizedBox(height: tokens.spacing.xs),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 6,
+              runSpacing: 4,
               children: AtenoAccentPalette.values.map((palette) {
                 final selected = settings.accentPalette == palette;
                 return ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   label: Text('${palette.label} (${palette.hex})'),
                   selected: selected,
                   checkmarkColor: palette.primary.computeLuminance() > 0.5
@@ -121,30 +197,60 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
                     backgroundColor: palette.primary,
                     radius: 8,
                   ),
-                  onSelected: (_) => setState(() => _previewAccent = palette),
+                  onSelected: (_) => notifier.setAccentPalette(palette),
                 );
               }).toList(),
             ),
-            SizedBox(height: tokens.spacing.sm),
+            SizedBox(height: tokens.spacing.xs),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 6,
+              runSpacing: 4,
               children: [
                 ...MotionPreference.values.map(
                   (m) => ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: Text('Motion: ${m.label}'),
                     selected: settings.motion == m,
-                    onSelected: (_) => setState(() => _previewMotion = m),
+                    onSelected: (_) {
+                      setState(() => _motionReplayTick++);
+                      notifier.setMotion(m);
+                    },
                   ),
                 ),
                 ...AtenoCornerStyle.values.map(
                   (c) => ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: Text('Radius: ${c.label}'),
                     selected: settings.cornerStyle == c,
-                    onSelected: (_) => setState(() => _previewCorners = c),
+                    onSelected: (_) => notifier.setCornerStyle(c),
+                  ),
+                ),
+                ...AtenoCardStyle.values.map(
+                  (s) => ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text('Card: ${s.label}'),
+                    selected: settings.cardStyle == s,
+                    onSelected: (_) => notifier.setCardStyle(s),
+                  ),
+                ),
+                ...AtenoDensity.values.map(
+                  (d) => ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    label: Text('Density: ${d.label}'),
+                    selected: settings.density == d,
+                    onSelected: (_) => notifier.setDensity(d),
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'System reduce-motion: ${systemReduceMotion ? 'ON' : 'OFF'} · Effective: ${effectiveMotion.label}',
+              style: tokens.typography.bodyMedium,
             ),
           ],
         ),
@@ -156,17 +262,21 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
 class _GalleryModeSection extends StatelessWidget {
   final String title;
   final AppColorMode mode;
+  final AppColorMode activeMode;
   final ThemeSettings settings;
   final double sampleProgress;
   final int sampleCount;
+  final int motionReplayTick;
   final VoidCallback onBumpValues;
 
   const _GalleryModeSection({
     required this.title,
     required this.mode,
+    required this.activeMode,
     required this.settings,
     required this.sampleProgress,
     required this.sampleCount,
+    required this.motionReplayTick,
     required this.onBumpValues,
   });
 
@@ -174,6 +284,7 @@ class _GalleryModeSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = AppTheme.build(mode: mode, settings: settings);
     final tokens = theme.extension<AtenoTokens>()!;
+    final isActive = mode == activeMode;
 
     return Theme(
       data: theme,
@@ -183,7 +294,10 @@ class _GalleryModeSection extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.surface,
           borderRadius: BorderRadius.circular(tokens.radius.lg),
-          border: Border.all(color: tokens.border),
+          border: Border.all(
+            color: isActive ? tokens.primary : tokens.border,
+            width: isActive ? 1.5 : 1.0,
+          ),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -191,7 +305,7 @@ class _GalleryModeSection extends StatelessWidget {
             SectionHeader(
               title: title,
               subtitle:
-                  'Motion ${tokens.motion.preference.label} · ${settings.accentPalette.label}',
+                  '${isActive ? 'Active now · ' : ''}Motion ${tokens.motion.preference.label} · ${settings.accentPalette.label} · ${settings.cardStyle.label}',
               padding: EdgeInsets.zero,
               trailing: TextButton(
                 onPressed: onBumpValues,
@@ -272,6 +386,29 @@ class _GalleryModeSection extends StatelessWidget {
     );
   }
 
+  Widget _cardSampleRow(AtenoTokens tokens, String title, String detail) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: tokens.typography.titleMedium,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            detail,
+            style: tokens.typography.bodyMedium,
+            textAlign: TextAlign.end,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCards(AtenoTokens tokens) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -280,26 +417,14 @@ class _GalleryModeSection extends StatelessWidget {
           style: AtenoCardStyle.flat,
           onTap: onBumpValues,
           semanticLabel: 'Flat card sample',
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('AtenoCard · Flat', style: tokens.typography.titleMedium),
-              Text('Tap (PressScale)', style: tokens.typography.bodyMedium),
-            ],
-          ),
+          child: _cardSampleRow(tokens, 'AtenoCard · Flat', 'Tap (PressScale)'),
         ),
         SizedBox(height: tokens.spacing.xs),
         AtenoCard(
           style: AtenoCardStyle.tonal,
           onTap: onBumpValues,
           semanticLabel: 'Tonal card sample',
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('AtenoCard · Tonal', style: tokens.typography.titleMedium),
-              Text('Soft depth', style: tokens.typography.bodyMedium),
-            ],
-          ),
+          child: _cardSampleRow(tokens, 'AtenoCard · Tonal', 'Soft depth'),
         ),
         SizedBox(height: tokens.spacing.xs),
         Container(
@@ -312,13 +437,7 @@ class _GalleryModeSection extends StatelessWidget {
             style: AtenoCardStyle.glass,
             onTap: onBumpValues,
             semanticLabel: 'Glass card sample',
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('AtenoCard · Glass', style: tokens.typography.titleMedium),
-                Text('Frosted blur', style: tokens.typography.bodyMedium),
-              ],
-            ),
+            child: _cardSampleRow(tokens, 'AtenoCard · Glass', 'Frosted blur'),
           ),
         ),
       ],
@@ -402,7 +521,6 @@ class _GalleryModeSection extends StatelessWidget {
 
   Widget _buildTypeScale(AtenoTokens tokens) {
     return AtenoCard(
-      style: AtenoCardStyle.flat,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -428,32 +546,38 @@ class _GalleryModeSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        StaggeredList(
-          spacing: 6,
-          children: [
-            EntranceFadeSlide(
-              index: 0,
-              child: AtenoCard(
-                style: AtenoCardStyle.flat,
+        KeyedSubtree(
+          key: ValueKey(
+            'stagger_${mode.name}_${motionReplayTick}_${settings.motion.name}',
+          ),
+          child: StaggeredList(
+            spacing: 6,
+            children: [
+              EntranceFadeSlide(
+                index: 0,
+                child: AtenoCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    'StaggeredItem 1 + EntranceFadeSlide',
+                    style: tokens.typography.bodyLarge,
+                  ),
+                ),
+              ),
+              AtenoCard(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 10,
                 ),
                 child: Text(
-                  'StaggeredItem 1 + EntranceFadeSlide',
+                  'StaggeredItem 2 (respects Motion setting)',
                   style: tokens.typography.bodyLarge,
                 ),
               ),
-            ),
-            AtenoCard(
-              style: AtenoCardStyle.flat,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              child: Text(
-                'StaggeredItem 2 (respects Motion setting)',
-                style: tokens.typography.bodyLarge,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
         SizedBox(height: tokens.spacing.sm),
         const EmptyState(
