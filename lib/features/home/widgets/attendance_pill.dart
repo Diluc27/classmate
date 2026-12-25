@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/app_colors.dart';
+import '../../../shared/theme/ateno_tokens.dart';
 import '../../../shared/widgets/color_dot.dart';
 import '../../../shared/widgets/animated_entrance.dart';
+import '../../../core/providers/theme_provider.dart';
 import '../../../core/services/attendance_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/navigation.dart';
@@ -38,6 +40,8 @@ class AttendancePill extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final subjectColor = Color(
       int.parse(subject.colorHex.replaceFirst('#', '0xFF')),
     );
@@ -424,119 +428,119 @@ class _TotalAttendanceCardState extends State<TotalAttendanceCard> {
     return GestureDetector(
       onTap: widget.onTap,
       child: Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
-      padding: const EdgeInsets.fromLTRB(16, 16, 20, 16),
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── Header row ─────────────────────────────────────
-          Row(
-            children: [
-              Flexible(
-                child: Text(
-                  'Overall Attendance',
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
+        margin: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 20, 16),
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ── Header row ─────────────────────────────────────
+            Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    'Overall Attendance',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              _chip(
-                '${widget.stats.present}P / ${widget.stats.total}',
-                AppColors.success,
-              ),
-              const SizedBox(width: 6),
-              _chip(
-                widget.stats.isUnreachable
-                    ? 'Unreachable'
-                    : widget.stats.safeLeaves > 0
-                        ? '${widget.stats.safeLeaves} safe'
-                        : widget.stats.classesNeeded > 0
-                            ? 'Need ${widget.stats.classesNeeded}'
-                            : 'On track',
-                _overallColor(),
-              ),
-            ],
-          ),
-          if (widget.stats.isUnreachable) ...[
-            const SizedBox(height: 8),
-            Text(
-              "Can't recover to ${widget.stats.targetPercent}% anymore",
-              style: TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: AppColors.danger,
-              ),
+                const SizedBox(width: 8),
+                _chip(
+                  '${widget.stats.present}P / ${widget.stats.total}',
+                  AppColors.success,
+                ),
+                const SizedBox(width: 6),
+                _chip(
+                  widget.stats.isUnreachable
+                      ? 'Unreachable'
+                      : widget.stats.safeLeaves > 0
+                      ? '${widget.stats.safeLeaves} safe'
+                      : widget.stats.classesNeeded > 0
+                      ? 'Need ${widget.stats.classesNeeded}'
+                      : 'On track',
+                  _overallColor(),
+                ),
+              ],
             ),
-          ],
-          const SizedBox(height: 16),
-
-          // ── Body: donut (left) + legend (right) ───────────
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Donut + total %
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AttendanceDonutChart(
-                      segments: padded,
-                      size: 120,
-                      strokeWidth: 26,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      '${widget.stats.percent.toStringAsFixed(1)}%',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: _overallColor(),
-                      ),
-                    ),
-                  ],
+            if (widget.stats.isUnreachable) ...[
+              const SizedBox(height: 8),
+              Text(
+                "Can't recover to ${widget.stats.targetPercent}% anymore",
+                style: TextStyle(
+                  fontFamily: 'Inter',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.danger,
                 ),
               ),
-              const SizedBox(width: 20),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ...visibleSegments.map(_legendRow),
-                    if (hasMore)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: GestureDetector(
-                          onTap: () => setState(() => _showAll = !_showAll),
-                          child: Text(
-                            _showAll ? 'Show less -' : '$hiddenCount more +',
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 11,
-                              fontWeight: FontWeight.w400,
-                              color: AppColors.textMuted,
+            ],
+            const SizedBox(height: 16),
+
+            // ── Body: donut (left) + legend (right) ───────────
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Donut + total %
+                Padding(
+                  padding: const EdgeInsets.only(left: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AttendanceDonutChart(
+                        segments: padded,
+                        size: 120,
+                        strokeWidth: 26,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${widget.stats.percent.toStringAsFixed(1)}%',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: _overallColor(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 20),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ...visibleSegments.map(_legendRow),
+                      if (hasMore)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: GestureDetector(
+                            onTap: () => setState(() => _showAll = !_showAll),
+                            child: Text(
+                              _showAll ? 'Show less -' : '$hiddenCount more +',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 11,
+                                fontWeight: FontWeight.w400,
+                                color: AppColors.textMuted,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ],
-      ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
