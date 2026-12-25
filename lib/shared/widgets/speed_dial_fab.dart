@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../theme/app_colors.dart';
+import '../theme/ateno_tokens.dart';
 
 /// Data for a single action button in the speed dial.
 class SpeedDialAction {
@@ -206,6 +206,7 @@ class _ActionNode extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -215,7 +216,7 @@ class _ActionNode extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             decoration: BoxDecoration(
-              color: AppColors.surfaceCard,
+              color: tokens.surfaceCard,
               borderRadius: BorderRadius.circular(8),
               boxShadow: [
                 BoxShadow(
@@ -227,10 +228,11 @@ class _ActionNode extends StatelessWidget {
             ),
             child: Text(
               label,
-              style: TextStyle(fontFamily: 'Inter', 
+              style: TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                color: AppColors.textPrimary,
+                color: tokens.textPrimary,
               ),
             ),
           ),
@@ -239,7 +241,7 @@ class _ActionNode extends StatelessWidget {
           Container(
             width: 1,
             height: 10,
-            color: AppColors.textMuted.withValues(alpha: 0.4),
+            color: tokens.textMuted.withValues(alpha: 0.4),
           ),
           const SizedBox(height: 2),
           // Circle button
@@ -247,17 +249,17 @@ class _ActionNode extends StatelessWidget {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: AppColors.primary,
+              color: tokens.primary,
               shape: BoxShape.circle,
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.primary.withValues(alpha: 0.3),
+                  color: tokens.primary.withValues(alpha: 0.3),
                   blurRadius: 8,
                   offset: const Offset(0, 3),
                 ),
               ],
             ),
-            child: Icon(icon, color: Colors.white, size: 22),
+            child: Icon(icon, color: tokens.onPrimary, size: 22),
           ),
         ],
       ),
