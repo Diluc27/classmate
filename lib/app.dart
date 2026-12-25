@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -7,11 +8,13 @@ import 'core/providers/theme_provider.dart';
 import 'core/providers/calendar_provider.dart';
 import 'shared/theme/app_colors.dart';
 import 'shared/theme/app_theme.dart';
+import 'shared/theme/ateno_tokens.dart';
 import 'shared/widgets/speed_dial_fab.dart';
 import 'core/utils/constants.dart';
 import 'core/utils/navigation.dart';
 import 'core/services/notification_service.dart';
 import 'core/providers/database_provider.dart';
+import 'features/debug/design_gallery_screen.dart';
 import 'features/splash/splash_screen.dart';
 import 'features/home/home_screen.dart';
 import 'features/home/add_class_entry_screen.dart';
@@ -143,7 +146,8 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
 
   @override
   Widget build(BuildContext context) {
-    final themePreference = ref.watch(themeModeProvider);
+    final settings = ref.watch(themeSettingsProvider);
+    final themePreference = settings.themeMode;
     final platformBrightness =
         WidgetsBinding.instance.platformDispatcher.platformBrightness;
     final colorMode = switch (themePreference) {
@@ -156,13 +160,21 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
             : AppColorMode.light,
     };
 
-    AppColors.setMode(colorMode);
+    final activeTokens = AtenoTokens.resolve(
+      mode: colorMode,
+      settings: settings,
+    );
+    AppColors.syncFromTokens(activeTokens, settings: settings);
+
+    final darkMode = themePreference == AppThemePreference.amoled
+        ? AppColorMode.amoled
+        : AppColorMode.dark;
 
     return MaterialApp.router(
       title: 'Ateno',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
+      theme: AppTheme.build(mode: AppColorMode.light, settings: settings),
+      darkTheme: AppTheme.build(mode: darkMode, settings: settings),
       themeMode: flutterThemeMode(themePreference),
       routerConfig: _router,
     );
@@ -177,6 +189,11 @@ final _router = GoRouter(
       pageBuilder: (context, state) =>
           const NoTransitionPage(child: SplashScreen()),
     ),
+    if (kDebugMode)
+      GoRoute(
+        path: '/design-gallery',
+        builder: (context, state) => const DesignGalleryScreen(),
+      ),
     StatefulShellRoute.indexedStack(
       builder: (context, state, navigationShell) =>
           _RootShell(navigationShell: navigationShell),
@@ -338,7 +355,17 @@ class _RootShellState extends State<_RootShell>
     super.didUpdateWidget(oldWidget);
     final newIndex = widget.navigationShell.currentIndex;
     if (newIndex != oldWidget.navigationShell.currentIndex) {
-      _tabFadeController.forward(from: 0.0);
+      final effective = AtenoMotionTokens.resolveEffective(context);
+      if (effective == MotionPreference.off) {
+        _tabFadeController.value = 1.0;
+      } else {
+        final tokens = AtenoTokens.of(context);
+        _tabFadeController.duration = tokens.motion.resolveDuration(
+          context,
+          tokens.motion.medium,
+        );
+        _tabFadeController.forward(from: 0.0);
+      }
     }
   }
 

@@ -1,13 +1,17 @@
 import 'package:flutter/material.dart';
-import '../theme/app_colors.dart';
+
+import '../theme/ateno_tokens.dart';
 import 'animated_entrance.dart';
 
+/// EmptyState v2 built on [AtenoTokens] with soft tonal depth and motion-safe
+/// entrance.
 class EmptyState extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? subtitle;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final bool compact;
 
   const EmptyState({
     super.key,
@@ -16,61 +20,70 @@ class EmptyState extends StatelessWidget {
     this.subtitle,
     this.actionLabel,
     this.onAction,
+    this.compact = false,
   });
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
+    final badgeSize = compact ? 64.0 : 84.0;
+    final iconSize = compact ? 28.0 : 36.0;
+
     return EntranceFadeSlide(
-      slideDistance: 20,
+      slideDistance: compact ? 10 : 18,
       child: Center(
         child: Padding(
-          padding: const EdgeInsets.all(32),
+          padding: EdgeInsets.all(compact ? tokens.spacing.lg : tokens.spacing.xxl),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Premium icon container with gradient background
               Container(
-                width: 80,
-                height: 80,
+                width: badgeSize,
+                height: badgeSize,
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: [
-                      AppColors.primary.withValues(alpha: 0.12),
-                      AppColors.accent.withValues(alpha: 0.06),
+                      tokens.primary.withValues(alpha: 0.14),
+                      tokens.accent.withValues(alpha: 0.07),
                     ],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),
-                  borderRadius: BorderRadius.circular(24),
+                  borderRadius: BorderRadius.circular(
+                    compact ? tokens.radius.md : tokens.radius.xl,
+                  ),
+                  border: Border.all(
+                    color: tokens.primary.withValues(alpha: 0.14),
+                  ),
                 ),
-                child: Icon(icon, size: 36, color: AppColors.primary.withValues(alpha: 0.6)),
+                child: Icon(
+                  icon,
+                  size: iconSize,
+                  color: tokens.primary.withValues(alpha: 0.78),
+                ),
               ),
-              const SizedBox(height: 20),
+              SizedBox(height: compact ? tokens.spacing.sm : tokens.spacing.lg),
               Text(
                 title,
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+                style: tokens.typography.titleMedium.copyWith(
+                  fontSize: compact ? 16 : 18,
+                  color: tokens.textPrimary,
                 ),
                 textAlign: TextAlign.center,
               ),
               if (subtitle != null) ...[
-                const SizedBox(height: 8),
+                SizedBox(height: tokens.spacing.xs),
                 Text(
                   subtitle!,
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 14,
-                    color: AppColors.textMuted,
+                  style: tokens.typography.bodyMedium.copyWith(
+                    color: tokens.textMuted,
                     height: 1.5,
                   ),
                   textAlign: TextAlign.center,
                 ),
               ],
               if (actionLabel != null && onAction != null) ...[
-                const SizedBox(height: 24),
+                SizedBox(height: tokens.spacing.xl),
                 ElevatedButton(
                   onPressed: onAction,
                   child: Text(actionLabel!),

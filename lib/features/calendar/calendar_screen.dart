@@ -56,7 +56,7 @@ class CalendarScreen extends ConsumerWidget {
                     fontWeight: FontWeight.w600,
                     color: AppColors.primary,
                   ),
-                  selectedDecoration: const BoxDecoration(
+                  selectedDecoration: BoxDecoration(
                     color: AppColors.primary,
                     shape: BoxShape.circle,
                   ),
@@ -86,7 +86,7 @@ class CalendarScreen extends ConsumerWidget {
                     fontSize: 14,
                     color: isDark ? Colors.white : Colors.black87,
                   ),
-                  markerDecoration: const BoxDecoration(
+                  markerDecoration: BoxDecoration(
                     color: AppColors.primary,
                     shape: BoxShape.circle,
                   ),
