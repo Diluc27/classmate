@@ -114,6 +114,9 @@ class _DesignGalleryScreenState extends ConsumerState<DesignGalleryScreen> {
                 return ChoiceChip(
                   label: Text('${palette.label} (${palette.hex})'),
                   selected: selected,
+                  checkmarkColor: palette.primary.computeLuminance() > 0.5
+                      ? Colors.black
+                      : Colors.white,
                   avatar: CircleAvatar(
                     backgroundColor: palette.primary,
                     radius: 8,
@@ -260,7 +263,9 @@ class _GalleryModeSection extends StatelessWidget {
           ),
           child: Text(
             'Gradient',
-            style: tokens.typography.labelLarge.copyWith(color: tokens.onPrimary),
+            style: tokens.typography.labelLarge.copyWith(
+              color: tokens.onPrimary,
+            ),
           ),
         ),
       ],
@@ -442,10 +447,7 @@ class _GalleryModeSection extends StatelessWidget {
             ),
             AtenoCard(
               style: AtenoCardStyle.flat,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Text(
                 'StaggeredItem 2 (respects Motion setting)',
                 style: tokens.typography.bodyLarge,

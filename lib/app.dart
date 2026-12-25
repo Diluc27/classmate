@@ -407,6 +407,7 @@ class _RootShellState extends State<_RootShell>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return ValueListenableBuilder<int>(
       valueListenable: shellOverlayDepth,
       builder: (context, overlayDepth, _) {
@@ -418,6 +419,94 @@ class _RootShellState extends State<_RootShell>
                 _branchRouteDepths[widget.navigationShell.currentIndex];
             final showShellFab =
                 overlayDepth == 0 && !branchCanPop && branchDepth <= 1;
+            const icons = [
+              [Icons.home_rounded, Icons.home_outlined],
+              [Icons.calendar_month_rounded, Icons.calendar_month_outlined],
+              [Icons.auto_stories_rounded, Icons.auto_stories_outlined],
+              [Icons.assignment_rounded, Icons.assignment_outlined],
+            ];
+            const labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
+
+            Widget buildTab(int index) {
+              final isSelected = widget.navigationShell.currentIndex == index;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => _goBranch(index),
+                  behavior: HitTestBehavior.opaque,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: Center(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 250),
+                              transitionBuilder: (child, animation) {
+                                return ScaleTransition(
+                                  scale: animation,
+                                  child: FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: Icon(
+                                isSelected ? icons[index][0] : icons[index][1],
+                                key: ValueKey('nav_${index}_$isSelected'),
+                                size: isSelected ? 26 : 24,
+                                color: isSelected
+                                    ? tokens.primary
+                                    : tokens.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 200),
+                            style: TextStyle(
+                              fontSize: isSelected ? 11.5 : 11,
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isSelected
+                                  ? tokens.primary
+                                  : tokens.textMuted,
+                            ),
+                            child: Text(
+                              labels[index],
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOutCubic,
+                          width: isSelected ? 20 : 0,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? tokens.primary
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
             return PopScope(
               canPop: false,
               onPopInvokedWithResult: (didPop, result) {
@@ -436,8 +525,13 @@ class _RootShellState extends State<_RootShell>
                             icon: Icons.add_rounded,
                             label: 'Add Class',
                             onTap: () {
-                              final container = ProviderScope.containerOf(context, listen: false);
-                              final selectedDate = container.read(selectedDateProvider);
+                              final container = ProviderScope.containerOf(
+                                context,
+                                listen: false,
+                              );
+                              final selectedDate = container.read(
+                                selectedDateProvider,
+                              );
                               openAddClassSheet(
                                 context,
                                 topRadius: 20,
@@ -462,90 +556,28 @@ class _RootShellState extends State<_RootShell>
                     FloatingActionButtonLocation.centerDocked,
                 bottomNavigationBar: Container(
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceCard,
+                    color: tokens.surfaceCard,
                     border: Border(
                       top: BorderSide(
-                        color: AppColors.border.withValues(alpha: 0.3),
+                        color: tokens.border.withValues(alpha: 0.3),
                         width: 0.5,
                       ),
                     ),
                   ),
                   child: SafeArea(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: List.generate(4, (index) {
-                          final isSelected = widget.navigationShell.currentIndex == index;
-                          final icons = [
-                            [Icons.home_rounded, Icons.home_outlined],
-                            [Icons.calendar_month_rounded, Icons.calendar_month_outlined],
-                            [Icons.auto_stories_rounded, Icons.auto_stories_outlined],
-                            [Icons.assignment_rounded, Icons.assignment_outlined],
-                          ];
-                          final labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
-                          return Expanded(
-                            child: GestureDetector(
-                              onTap: () => _goBranch(index),
-                              behavior: HitTestBehavior.opaque,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                curve: Curves.easeOutCubic,
-                                padding: const EdgeInsets.symmetric(vertical: 6),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    AnimatedSwitcher(
-                                      duration: const Duration(milliseconds: 250),
-                                      transitionBuilder: (child, animation) {
-                                        return ScaleTransition(
-                                          scale: animation,
-                                          child: FadeTransition(
-                                            opacity: animation,
-                                            child: child,
-                                          ),
-                                        );
-                                      },
-                                      child: Icon(
-                                        isSelected ? icons[index][0] : icons[index][1],
-                                        key: ValueKey('nav_${index}_$isSelected'),
-                                        size: isSelected ? 26 : 24,
-                                        color: isSelected
-                                            ? AppColors.primary
-                                            : AppColors.textMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    AnimatedDefaultTextStyle(
-                                      duration: const Duration(milliseconds: 200),
-                                      style: TextStyle(
-                                        fontSize: isSelected ? 11.5 : 11,
-                                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                                        color: isSelected
-                                            ? AppColors.primary
-                                            : AppColors.textMuted,
-                                      ),
-                                      child: Text(labels[index]),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    AnimatedContainer(
-                                      duration: const Duration(milliseconds: 300),
-                                      curve: Curves.easeOutCubic,
-                                      width: isSelected ? 20 : 0,
-                                      height: 3,
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? AppColors.primary
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        }),
+                        children: [
+                          buildTab(0),
+                          buildTab(1),
+                          const SizedBox(width: 68),
+                          buildTab(2),
+                          buildTab(3),
+                        ],
                       ),
                     ),
                   ),

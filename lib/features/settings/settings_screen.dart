@@ -36,7 +36,9 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
   /// Read the stored test reminder button preference from SharedPreferences.
   /// Defaults to true if no preference is stored.
-  static Future<bool> isTestReminderButtonEnabled({SharedPreferences? prefs}) async {
+  static Future<bool> isTestReminderButtonEnabled({
+    SharedPreferences? prefs,
+  }) async {
     final p = prefs ?? await SharedPreferences.getInstance();
     return shouldShowTestReminderButton(p.getBool(prefShowTestReminderButton));
   }
@@ -45,7 +47,8 @@ class SettingsScreen extends ConsumerStatefulWidget {
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+class _SettingsScreenState extends ConsumerState<SettingsScreen>
+    with WidgetsBindingObserver {
   DateTime? _semesterStart;
   DateTime? _semesterEnd;
   double _defaultTarget = defaultTargetPercent.toDouble();
@@ -62,9 +65,32 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadSettings();
     _loadLectureConfig();
     _checkNotificationPermission();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshNotificationPermission();
+    }
+  }
+
+  Future<void> _refreshNotificationPermission() async {
+    if (!Platform.isAndroid) return;
+    final ns = NotificationService();
+    await ns.init();
+    final plugin = ns.resolveAndroidPlugin();
+    final granted = await plugin?.areNotificationsEnabled() ?? false;
+    if (mounted) setState(() => _notificationGranted = granted);
   }
 
   Future<void> _checkNotificationPermission() async {
@@ -80,28 +106,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final sent = await ns.showTestNotification();
     if (!mounted) return;
     if (sent) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Test notification scheduled — check in 5 seconds'),
-          duration: Duration(seconds: 3),
-        ),
-      );
+      setState(() => _notificationGranted = true);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Test notification sent — check your notification shade',
+            ),
+            duration: Duration(seconds: 3),
+          ),
+        );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Notification permission denied — enable in system settings'),
-          duration: Duration(seconds: 4),
-        ),
-      );
+      await _refreshNotificationPermission();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Notification permission denied — enable in system settings',
+            ),
+            duration: Duration(seconds: 4),
+          ),
+        );
     }
   }
 
   Future<void> _checkExactAlarmStatus() async {
     if (!Platform.isAndroid) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Exact alarms: not applicable (iOS)')),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Exact alarms: not applicable (iOS)')),
+        );
       return;
     }
     try {
@@ -110,20 +149,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final plugin = ns.resolveAndroidPlugin();
       final canExact = await plugin?.canScheduleExactNotifications() ?? false;
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
       if (canExact) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           const SnackBar(
-            content: Text('Exact alarms: GRANTED — reminders will fire on time'),
+            content: Text(
+              'Exact alarms: GRANTED — reminders will fire on time',
+            ),
             backgroundColor: Color(0xFF2E7D32),
             duration: Duration(seconds: 4),
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(
-            content: const Text('Exact alarms: DENIED — reminders may be delayed. Tap to open settings'),
+            content: const Text(
+              'Exact alarms: DENIED — reminders may be delayed. Tap to open settings',
+            ),
             backgroundColor: const Color(0xFFC62828),
             duration: const Duration(seconds: 6),
+            persist: false,
             action: SnackBarAction(
               label: 'Open Settings',
               textColor: Colors.white,
@@ -137,9 +183,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error checking alarm status: $e')),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Error checking alarm status: $e')),
+        );
     }
   }
 
@@ -210,9 +258,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Guardian check error: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Guardian check error: $e')));
     }
   }
 
@@ -224,7 +272,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (mounted) setState(() => _notificationGranted = granted);
     if (!granted && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Notification permission denied — enable in app settings')),
+        const SnackBar(
+          content: Text(
+            'Notification permission denied — enable in app settings',
+          ),
+        ),
       );
     }
   }
@@ -235,8 +287,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final end = prefs.getString(prefSemesterEnd);
     final target = prefs.getInt(prefDefaultTargetPercent);
     final exact = prefs.getBool(prefExactReminders) ?? false;
-    final catchUp = await ReminderGuardian.isBackgroundCatchUpEnabled(prefs: prefs);
-    final showTestReminder = await SettingsScreen.isTestReminderButtonEnabled(prefs: prefs);
+    final catchUp = await ReminderGuardian.isBackgroundCatchUpEnabled(
+      prefs: prefs,
+    );
+    final showTestReminder = await SettingsScreen.isTestReminderButtonEnabled(
+      prefs: prefs,
+    );
     if (mounted) {
       setState(() {
         if (start != null) _semesterStart = DateTime.tryParse(start);
@@ -371,15 +427,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         id: const Value(1),
         collegeName: Value(_collegeName.isEmpty ? null : _collegeName),
         lectureDurationMins: Value(_lectureDuration),
-        firstLectureStart: Value('${_firstLectureStart.hour.toString().padLeft(2, '0')}:${_firstLectureStart.minute.toString().padLeft(2, '0')}'),
-        breakStart: Value('${_breakStart!.hour.toString().padLeft(2, '0')}:${_breakStart!.minute.toString().padLeft(2, '0')}'),
-        breakEnd: Value('${_breakEnd!.hour.toString().padLeft(2, '0')}:${_breakEnd!.minute.toString().padLeft(2, '0')}'),
+        firstLectureStart: Value(
+          '${_firstLectureStart.hour.toString().padLeft(2, '0')}:${_firstLectureStart.minute.toString().padLeft(2, '0')}',
+        ),
+        breakStart: Value(
+          '${_breakStart!.hour.toString().padLeft(2, '0')}:${_breakStart!.minute.toString().padLeft(2, '0')}',
+        ),
+        breakEnd: Value(
+          '${_breakEnd!.hour.toString().padLeft(2, '0')}:${_breakEnd!.minute.toString().padLeft(2, '0')}',
+        ),
       ),
     );
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Lecture schedule saved')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Lecture schedule saved')));
     }
   }
 
@@ -533,7 +595,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final endTime = slJson['endTime'] as String? ?? '00:00';
 
       // Skip if conflicting slot already exists
-      final hasConflict = await slotDao.hasConflict(weekday, startTime, endTime);
+      final hasConflict = await slotDao.hasConflict(
+        weekday,
+        startTime,
+        endTime,
+      );
       if (hasConflict) continue;
 
       await slotDao.insertSlot(
@@ -631,9 +697,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await prefs.remove(prefMotionMode);
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('All data cleared.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('All data cleared.')));
 
     // Pop back so user sees the empty app state
     Navigator.of(context).pop();
@@ -765,14 +831,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   children: [
                     Text(
                       'Default Target %',
-                      style: TextStyle(fontFamily: 'Inter', 
+                      style: TextStyle(
+                        fontFamily: 'Inter',
                         fontSize: 14,
                         color: AppColors.textPrimary,
                       ),
                     ),
                     Text(
                       '${_defaultTarget.round()}%',
-                      style: TextStyle(fontFamily: 'Inter', 
+                      style: TextStyle(
+                        fontFamily: 'Inter',
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                         color: AppColors.primary,
@@ -813,7 +881,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Text('Duration (min): ', style: TextStyle(fontSize: 14)),
+                    const Text(
+                      'Duration (min): ',
+                      style: TextStyle(fontSize: 14),
+                    ),
                     SizedBox(
                       width: 80,
                       child: TextFormField(
@@ -839,7 +910,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       context: context,
                       initialTime: _firstLectureStart,
                     );
-                    if (picked != null) setState(() => _firstLectureStart = picked);
+                    if (picked != null) {
+                      setState(() => _firstLectureStart = picked);
+                    }
                   },
                 ),
                 _SettingTile(
@@ -848,7 +921,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   onTap: () async {
                     final picked = await showTimePicker(
                       context: context,
-                      initialTime: _breakStart ?? const TimeOfDay(hour: 12, minute: 0),
+                      initialTime:
+                          _breakStart ?? const TimeOfDay(hour: 12, minute: 0),
                     );
                     if (picked != null) setState(() => _breakStart = picked);
                   },
@@ -859,7 +933,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   onTap: () async {
                     final picked = await showTimePicker(
                       context: context,
-                      initialTime: _breakEnd ?? const TimeOfDay(hour: 13, minute: 0),
+                      initialTime:
+                          _breakEnd ?? const TimeOfDay(hour: 13, minute: 0),
                     );
                     if (picked != null) setState(() => _breakEnd = picked);
                   },
@@ -934,8 +1009,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             subtitle: _notificationGranted == null
                 ? 'Checking...'
                 : _notificationGranted!
-                    ? 'Notifications enabled'
-                    : 'Notifications disabled — tap to enable',
+                ? 'Notifications enabled'
+                : 'Notifications disabled — tap to enable',
             trailing: Icon(
               _notificationGranted == true
                   ? Icons.notifications_active
@@ -957,7 +1032,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SettingTile(
             title: 'Exact reminders',
             subtitle:
-                'on means it rings at the exact minute but needs a system permission; off means it may arrive a few minutes late.',
+                'On means it rings at the exact minute but needs a system permission; off means it may arrive a few minutes late.',
             trailing: Switch(
               value: _exactReminders,
               onChanged: _onExactRemindersChanged,
@@ -967,7 +1042,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SettingTile(
             title: 'Background catch-up',
             subtitle:
-                're-checks reminders about every 15 minutes so they survive reboots and background kills',
+                'Re-checks reminders about every 15 minutes so they survive reboots and background kills',
             trailing: Switch(
               value: _backgroundCatchUp,
               onChanged: _onBackgroundCatchUpChanged,
@@ -980,7 +1055,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.warning),
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 18,
+                    color: AppColors.warning,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -1059,7 +1138,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SectionHeader(title: 'Data'),
           _SettingTile(
             title: 'Clear All Data',
-            subtitle: 'Delete all subjects, deadlines, sessions, and reset settings',
+            subtitle:
+                'Delete all subjects, deadlines, sessions, and reset settings',
             trailing: const Icon(Icons.delete_outline, color: Colors.redAccent),
             onTap: _clearAllData,
           ),
@@ -1124,13 +1204,21 @@ class _SettingTile extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       title: Text(
         title,
-        style: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w500),
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        ),
       ),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 2),
         child: Text(
           subtitle,
-          style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppColors.textMuted),
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13,
+            color: AppColors.textMuted,
+          ),
         ),
       ),
       trailing: trailing,
