@@ -119,6 +119,14 @@ void main() {
             0.01,
           ),
         );
+
+        expect(find.bySemanticsLabel('Add Class'), findsOneWidget);
+        expect(find.bySemanticsLabel('Add Subject'), findsOneWidget);
+        expect(find.bySemanticsLabel('Add Deadline'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('Close quick actions menu'),
+          findsOneWidget,
+        );
       },
     );
 

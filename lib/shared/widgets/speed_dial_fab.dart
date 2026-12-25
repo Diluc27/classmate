@@ -234,126 +234,143 @@ class _SpeedDialFABState extends State<SpeedDialFAB>
                 : tokens.motion.emphasizedDecelerate,
         };
 
-        return FocusScope(
-          node: _menuFocusNode,
-          child: CallbackShortcuts(
-            bindings: <ShortcutActivator, VoidCallback>{
-              const SingleActivator(LogicalKeyboardKey.escape): _close,
-            },
-            child: Material(
-              color: Colors.transparent,
-              child: Stack(
-                children: <Widget>[
-                  Positioned.fill(
-                    child: Semantics(
-                      label: 'Dismiss quick actions menu',
-                      button: true,
-                      child: GestureDetector(
-                        onTap: _close,
-                        behavior: HitTestBehavior.opaque,
-                        child: ColoredBox(color: scrimColor),
+        return BlockSemantics(
+          child: FocusScope(
+            node: _menuFocusNode,
+            child: CallbackShortcuts(
+              bindings: <ShortcutActivator, VoidCallback>{
+                const SingleActivator(LogicalKeyboardKey.escape): _close,
+              },
+              child: Material(
+                color: Colors.transparent,
+                child: Stack(
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: Semantics(
+                        label: 'Dismiss quick actions menu',
+                        button: true,
+                        child: GestureDetector(
+                          onTap: _close,
+                          behavior: HitTestBehavior.opaque,
+                          child: ColoredBox(color: scrimColor),
+                        ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: safeLeft,
-                    right: safeRight,
-                    top: safeTop,
-                    bottom: bottomClearance,
-                    child: Align(
-                      alignment: Alignment(normalizedX, 1.0),
-                      child: FocusTraversalGroup(
-                        policy: OrderedTraversalPolicy(),
-                        child: SingleChildScrollView(
-                          reverse: true,
-                          physics: const ClampingScrollPhysics(),
-                          child: IntrinsicWidth(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                minWidth: math.min(_minPillWidth, usableWidth),
-                                maxWidth: usableWidth,
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: List<Widget>.generate(
-                                  widget.actions.length,
-                                  (int i) {
-                                    final SpeedDialAction action =
-                                        widget.actions[i];
-                                    final int reverseIdx =
-                                        (widget.actions.length - 1) - i;
+                    Positioned(
+                      left: safeLeft,
+                      right: safeRight,
+                      top: safeTop,
+                      bottom: bottomClearance,
+                      child: Align(
+                        alignment: Alignment(normalizedX, 1.0),
+                        child: FocusTraversalGroup(
+                          policy: OrderedTraversalPolicy(),
+                          child: SingleChildScrollView(
+                            reverse: true,
+                            physics: const ClampingScrollPhysics(),
+                            child: IntrinsicWidth(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: math.min(
+                                    _minPillWidth,
+                                    usableWidth,
+                                  ),
+                                  maxWidth: usableWidth,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: List<Widget>.generate(
+                                    widget.actions.length,
+                                    (int i) {
+                                      final SpeedDialAction action =
+                                          widget.actions[i];
+                                      final int reverseIdx =
+                                          (widget.actions.length - 1) - i;
 
-                                    final double stepProgress;
-                                    if (motion == MotionPreference.off) {
-                                      stepProgress = 1.0;
-                                    } else if (motion ==
-                                        MotionPreference.reduced) {
-                                      stepProgress = itemCurve.transform(t);
-                                    } else {
-                                      final double sd = reverseIdx * 0.08;
-                                      final double raw = ((t - sd) / (1.0 - sd))
-                                          .clamp(0.0, 1.0);
-                                      stepProgress = itemCurve.transform(raw);
-                                    }
+                                      final double stepProgress;
+                                      if (motion == MotionPreference.off) {
+                                        stepProgress = 1.0;
+                                      } else if (motion ==
+                                          MotionPreference.reduced) {
+                                        stepProgress = itemCurve.transform(t);
+                                      } else {
+                                        final double sd = reverseIdx * 0.08;
+                                        final double raw =
+                                            ((t - sd) / (1.0 - sd)).clamp(
+                                              0.0,
+                                              1.0,
+                                            );
+                                        stepProgress = itemCurve.transform(raw);
+                                      }
 
-                                    final Widget pill = Padding(
-                                      padding: EdgeInsets.only(
-                                        bottom: i == widget.actions.length - 1
-                                            ? 0.0
-                                            : pillGap,
-                                      ),
-                                      child: SizedBox(
-                                        height: pillHeight,
-                                        child: SpeedDialPill(
-                                          key: ValueKey<String>(
-                                            'speed_dial_pill_$i',
-                                          ),
-                                          action: action,
-                                          tokens: tokens,
-                                          onTap: () {
-                                            _close(immediate: true);
-                                            action.onTap();
-                                          },
+                                      final Widget pill = Padding(
+                                        padding: EdgeInsets.only(
+                                          bottom: i == widget.actions.length - 1
+                                              ? 0.0
+                                              : pillGap,
                                         ),
-                                      ),
-                                    );
-
-                                    if (motion == MotionPreference.off) {
-                                      return FocusTraversalOrder(
-                                        order: NumericFocusOrder(i.toDouble()),
-                                        child: pill,
+                                        child: SizedBox(
+                                          height: pillHeight,
+                                          child: SpeedDialPill(
+                                            key: ValueKey<String>(
+                                              'speed_dial_pill_$i',
+                                            ),
+                                            action: action,
+                                            tokens: tokens,
+                                            onTap: () {
+                                              _close(immediate: true);
+                                              action.onTap();
+                                            },
+                                          ),
+                                        ),
                                       );
-                                    }
 
-                                    if (motion == MotionPreference.reduced) {
+                                      if (motion == MotionPreference.off) {
+                                        return FocusTraversalOrder(
+                                          order: NumericFocusOrder(
+                                            i.toDouble(),
+                                          ),
+                                          child: pill,
+                                        );
+                                      }
+
+                                      if (motion == MotionPreference.reduced) {
+                                        return FocusTraversalOrder(
+                                          order: NumericFocusOrder(
+                                            i.toDouble(),
+                                          ),
+                                          child: Opacity(
+                                            opacity: stepProgress.clamp(
+                                              0.0,
+                                              1.0,
+                                            ),
+                                            child: pill,
+                                          ),
+                                        );
+                                      }
+
                                       return FocusTraversalOrder(
                                         order: NumericFocusOrder(i.toDouble()),
                                         child: Opacity(
                                           opacity: stepProgress.clamp(0.0, 1.0),
-                                          child: pill,
+                                          child: Transform.translate(
+                                            offset: Offset(
+                                              0.0,
+                                              (1.0 - stepProgress) * 14.0,
+                                            ),
+                                            child: Transform.scale(
+                                              scale:
+                                                  0.94 + (0.06 * stepProgress),
+                                              alignment: Alignment.bottomCenter,
+                                              child: pill,
+                                            ),
+                                          ),
                                         ),
                                       );
-                                    }
-
-                                    return FocusTraversalOrder(
-                                      order: NumericFocusOrder(i.toDouble()),
-                                      child: Opacity(
-                                        opacity: stepProgress.clamp(0.0, 1.0),
-                                        child: Transform.translate(
-                                          offset: Offset(
-                                            0.0,
-                                            (1.0 - stepProgress) * 14.0,
-                                          ),
-                                          child: Transform.scale(
-                                            scale: 0.94 + (0.06 * stepProgress),
-                                            alignment: Alignment.bottomCenter,
-                                            child: pill,
-                                          ),
-                                        ),
-                                      ),
-                                    );
-                                  },
+                                    },
+                                  ),
                                 ),
                               ),
                             ),
@@ -361,33 +378,35 @@ class _SpeedDialFABState extends State<SpeedDialFAB>
                         ),
                       ),
                     ),
-                  ),
-                  Positioned.fromRect(
-                    rect: fabRect,
-                    child: Semantics(
-                      label: 'Close quick actions menu',
-                      button: true,
-                      child: FloatingActionButton(
-                        key: const ValueKey<String>('speed_dial_close_fab'),
-                        heroTag: null,
-                        tooltip: 'Close quick actions menu',
-                        onPressed: _close,
-                        elevation: 8,
-                        backgroundColor: tokens.primary,
-                        foregroundColor: tokens.onPrimary,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(tokens.radius.md),
-                        ),
-                        child: Transform.rotate(
-                          angle: motion == MotionPreference.off
-                              ? 0.0
-                              : (1.0 - t) * (-math.pi / 4),
-                          child: const Icon(Icons.close_rounded, size: 28),
+                    Positioned.fromRect(
+                      rect: fabRect,
+                      child: Semantics(
+                        label: 'Close quick actions menu',
+                        button: true,
+                        child: FloatingActionButton(
+                          key: const ValueKey<String>('speed_dial_close_fab'),
+                          heroTag: null,
+                          tooltip: 'Close quick actions menu',
+                          onPressed: _close,
+                          elevation: 8,
+                          backgroundColor: tokens.primary,
+                          foregroundColor: tokens.onPrimary,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              tokens.radius.md,
+                            ),
+                          ),
+                          child: Transform.rotate(
+                            angle: motion == MotionPreference.off
+                                ? 0.0
+                                : (1.0 - t) * (-math.pi / 4),
+                            child: const Icon(Icons.close_rounded, size: 28),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
@@ -462,24 +481,27 @@ class SpeedDialPill extends StatelessWidget {
     );
     final BorderRadius pillRadius = BorderRadius.circular(tokens.radius.pill);
 
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        container: true,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: surfaceColor,
+    return Semantics(
+      button: true,
+      container: true,
+      label: action.label,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: surfaceColor,
+          borderRadius: pillRadius,
+          border: Border.all(color: borderColor, width: 1.0),
+          boxShadow: tokens.elevatedShadow,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            excludeFromSemantics: true,
+            onTap: onTap,
             borderRadius: pillRadius,
-            border: Border.all(color: borderColor, width: 1.0),
-            boxShadow: tokens.elevatedShadow,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: onTap,
-              borderRadius: pillRadius,
-              splashColor: tokens.primary.withValues(alpha: 0.12),
-              highlightColor: tokens.primary.withValues(alpha: 0.08),
+            splashColor: tokens.primary.withValues(alpha: 0.12),
+            highlightColor: tokens.primary.withValues(alpha: 0.08),
+            child: ExcludeSemantics(
               child: Padding(
                 padding: EdgeInsets.symmetric(
                   horizontal: tokens.spacing.sm + 2,
@@ -487,20 +509,14 @@ class SpeedDialPill extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.max,
                   children: <Widget>[
-                    ExcludeSemantics(
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: iconBadgeColor,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          action.icon,
-                          size: 18,
-                          color: iconForeground,
-                        ),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: iconBadgeColor,
+                        shape: BoxShape.circle,
                       ),
+                      child: Icon(action.icon, size: 18, color: iconForeground),
                     ),
                     SizedBox(width: tokens.spacing.sm),
                     Expanded(
