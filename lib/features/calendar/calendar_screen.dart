@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:table_calendar/table_calendar.dart';
 
 import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../core/utils/date_utils.dart' as app_utils;
 import '../../core/providers/calendar_provider.dart';
 import '../../core/providers/session_provider.dart';
@@ -15,6 +17,8 @@ class CalendarScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final selectedDate = ref.watch(selectedDateProvider);
     final sessionsAsync = ref.watch(
       sessionsByDateProvider(
@@ -128,9 +132,17 @@ class CalendarScreen extends ConsumerWidget {
                     final attendance = attendanceMap.valueOrNull ?? {};
                     final key = DateTime(date.year, date.month, date.day);
                     final badgeType = attendance[key];
-                    final isToday = app_utils.AppDateUtils.isSameDay(DateTime.now(), date);
-                    final isSelected = app_utils.AppDateUtils.isSameDay(selected, date);
-                    final isOutside = date.month != focusedDay.month || date.year != focusedDay.year;
+                    final isToday = app_utils.AppDateUtils.isSameDay(
+                      DateTime.now(),
+                      date,
+                    );
+                    final isSelected = app_utils.AppDateUtils.isSameDay(
+                      selected,
+                      date,
+                    );
+                    final isOutside =
+                        date.month != focusedDay.month ||
+                        date.year != focusedDay.year;
 
                     return Stack(
                       children: [
@@ -143,8 +155,8 @@ class CalendarScreen extends ConsumerWidget {
                               color: isSelected
                                   ? AppColors.primary
                                   : isToday
-                                      ? AppColors.primary.withValues(alpha: 0.2)
-                                      : null,
+                                  ? AppColors.primary.withValues(alpha: 0.2)
+                                  : null,
                             ),
                             child: Center(
                               child: Text(
@@ -156,10 +168,14 @@ class CalendarScreen extends ConsumerWidget {
                                   color: isSelected
                                       ? Colors.white
                                       : isToday
-                                          ? AppColors.primary
-                                          : isOutside
-                                              ? (isDark ? Colors.white24 : Colors.black26)
-                                              : (isDark ? Colors.white : Colors.black87),
+                                      ? AppColors.primary
+                                      : isOutside
+                                      ? (isDark
+                                            ? Colors.white24
+                                            : Colors.black26)
+                                      : (isDark
+                                            ? Colors.white
+                                            : Colors.black87),
                                 ),
                               ),
                             ),
