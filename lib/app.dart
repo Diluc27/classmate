@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
+import 'core/app_update/app_update_host.dart';
 import 'core/providers/theme_provider.dart';
 import 'core/providers/calendar_provider.dart';
 import 'shared/theme/app_colors.dart';
@@ -177,6 +178,8 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
       darkTheme: AppTheme.build(mode: darkMode, settings: settings),
       themeMode: flutterThemeMode(themePreference),
       routerConfig: _router,
+      builder: (BuildContext context, Widget? child) =>
+          AppUpdateHost(child: child ?? const SizedBox.shrink()),
     );
   }
 }
