@@ -713,8 +713,80 @@ class AppUpdateConfig {
   }
 }
 
+enum BackgroundDownloadStatus {
+  idle,
+  downloading,
+  verifying,
+  completed,
+  cancelled,
+  error;
+
+  static BackgroundDownloadStatus fromWire(String? raw) {
+    return switch (raw) {
+      'downloading' => BackgroundDownloadStatus.downloading,
+      'verifying' => BackgroundDownloadStatus.verifying,
+      'completed' => BackgroundDownloadStatus.completed,
+      'cancelled' => BackgroundDownloadStatus.cancelled,
+      'error' => BackgroundDownloadStatus.error,
+      _ => BackgroundDownloadStatus.idle,
+    };
+  }
+}
+
+class BackgroundDownloadState {
+  const BackgroundDownloadState({
+    required this.status,
+    this.url,
+    this.destinationPath,
+    this.expectedSha256,
+    this.displayVersion,
+    this.tagName,
+    this.receivedBytes = 0,
+    this.totalBytes,
+    this.errorMessage,
+    this.updatedAtMs = 0,
+  });
+
+  factory BackgroundDownloadState.fromMap(Map<Object?, Object?> raw) {
+    final Object? totalRaw = raw['totalBytes'];
+    final int? total = totalRaw is int && totalRaw > 0 ? totalRaw : null;
+    final Object? receivedRaw = raw['receivedBytes'];
+    final int received = receivedRaw is int && receivedRaw >= 0
+        ? receivedRaw
+        : 0;
+    final Object? updatedRaw = raw['updatedAtMs'];
+    return BackgroundDownloadState(
+      status: BackgroundDownloadStatus.fromWire(raw['status'] as String?),
+      url: raw['url'] as String?,
+      destinationPath: raw['destinationPath'] as String?,
+      expectedSha256: (raw['expectedSha256'] as String?)?.toLowerCase(),
+      displayVersion: raw['displayVersion'] as String?,
+      tagName: raw['tagName'] as String?,
+      receivedBytes: received,
+      totalBytes: total,
+      errorMessage: raw['errorMessage'] as String?,
+      updatedAtMs: updatedRaw is int ? updatedRaw : 0,
+    );
+  }
+
+  final BackgroundDownloadStatus status;
+  final String? url;
+  final String? destinationPath;
+  final String? expectedSha256;
+  final String? displayVersion;
+  final String? tagName;
+  final int receivedBytes;
+  final int? totalBytes;
+  final String? errorMessage;
+  final int updatedAtMs;
+}
+
 /// Native Android capabilities needed by the in-app updater.
-abstract interface class AppUpdatePlatform {
+abstract class AppUpdatePlatform {
+  const AppUpdatePlatform();
+
+  bool get supportsBackgroundDownload => false;
+
   Future<int> installedVersionCode();
   Future<InstalledAppInfo> installedAppInfo();
   Future<ApkArchiveInfo?> inspectApkArchive(File apk);
@@ -722,15 +794,101 @@ abstract interface class AppUpdatePlatform {
   Future<bool> canRequestPackageInstalls();
   Future<void> openInstallPermissionSettings();
   Future<AppUpdateInstallResult> installApk(File apk);
+
+  void setBackgroundListeners({
+    void Function(BackgroundDownloadState state)? onStateChanged,
+    VoidCallback? onOpenUpdateRequested,
+  }) {}
+
+  Future<BackgroundDownloadState?> startBackgroundDownload({
+    required Uri url,
+    required String destinationPath,
+    required String expectedSha256,
+    required String displayVersion,
+    String? tagName,
+    int? sizeBytes,
+  }) async => null;
+
+  Future<void> cancelBackgroundDownload() async {}
+
+  Future<BackgroundDownloadState?> getBackgroundDownloadStatus() async => null;
+
+  Future<void> clearBackgroundDownloadStatus() async {}
 }
 
 /// MethodChannel bridge implemented in `MainActivity.kt`.
-class AndroidAppUpdatePlatform implements AppUpdatePlatform {
+class AndroidAppUpdatePlatform extends AppUpdatePlatform {
   const AndroidAppUpdatePlatform([
     this._channel = const MethodChannel('com.ateno.app/app_update'),
   ]);
 
   final MethodChannel _channel;
+
+  @override
+  bool get supportsBackgroundDownload => Platform.isAndroid;
+
+  @override
+  void setBackgroundListeners({
+    void Function(BackgroundDownloadState state)? onStateChanged,
+    VoidCallback? onOpenUpdateRequested,
+  }) {
+    if (onStateChanged == null && onOpenUpdateRequested == null) {
+      _channel.setMethodCallHandler(null);
+      return;
+    }
+    _channel.setMethodCallHandler((MethodCall call) async {
+      switch (call.method) {
+        case 'onDownloadStateChanged':
+          final Object? args = call.arguments;
+          if (args is Map<Object?, Object?>) {
+            onStateChanged?.call(BackgroundDownloadState.fromMap(args));
+          }
+        case 'onOpenUpdateFromNotification':
+          onOpenUpdateRequested?.call();
+      }
+    });
+  }
+
+  @override
+  Future<BackgroundDownloadState?> startBackgroundDownload({
+    required Uri url,
+    required String destinationPath,
+    required String expectedSha256,
+    required String displayVersion,
+    String? tagName,
+    int? sizeBytes,
+  }) async {
+    final Map<Object?, Object?>? raw = await _invoke<Map<Object?, Object?>>(
+      'startBackgroundDownload',
+      <String, Object?>{
+        'url': url.toString(),
+        'destinationPath': destinationPath,
+        'expectedSha256': expectedSha256,
+        'displayVersion': displayVersion,
+        'tagName': tagName,
+        'sizeBytes': sizeBytes,
+      },
+    );
+    return raw == null ? null : BackgroundDownloadState.fromMap(raw);
+  }
+
+  @override
+  Future<void> cancelBackgroundDownload() async {
+    await _invoke<void>('cancelBackgroundDownload');
+  }
+
+  @override
+  Future<BackgroundDownloadState?> getBackgroundDownloadStatus() async {
+    final Map<Object?, Object?>? raw = await _invoke<Map<Object?, Object?>>(
+      'getBackgroundDownloadStatus',
+    );
+    return raw == null ? null : BackgroundDownloadState.fromMap(raw);
+  }
+
+  @override
+  Future<void> clearBackgroundDownloadStatus() async {
+    await _invoke<void>('clearBackgroundDownloadStatus');
+  }
 
   @override
   Future<int> installedVersionCode() async {
@@ -1097,6 +1255,103 @@ class AppUpdateService {
     );
   }
 
+  bool get supportsBackgroundDownload => platform.supportsBackgroundDownload;
+
+  void setBackgroundListeners({
+    void Function(BackgroundDownloadState state)? onStateChanged,
+    VoidCallback? onOpenUpdateRequested,
+  }) {
+    platform.setBackgroundListeners(
+      onStateChanged: onStateChanged,
+      onOpenUpdateRequested: onOpenUpdateRequested,
+    );
+  }
+
+  Future<File> targetApkFile(AppUpdateManifest manifest) async {
+    final String directoryPath = await platform.downloadDirectoryPath();
+    final Directory directory = Directory(directoryPath);
+    if (!directory.existsSync()) {
+      directory.createSync(recursive: true);
+    }
+    final String safeTag = (manifest.tagName ?? 'v${manifest.versionCode}')
+        .replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
+    final String sep = Platform.pathSeparator;
+    return File('$directoryPath${sep}ateno-$safeTag.apk');
+  }
+
+  Future<BackgroundDownloadState?> startBackgroundDownload({
+    required AppUpdateManifest manifest,
+    InstalledAppInfo? installedInfo,
+  }) async {
+    if (manifest.sha256.isEmpty) {
+      throw const AppUpdateException(
+        'Update release is missing a SHA-256 checksum and cannot be verified.',
+      );
+    }
+    final InstalledAppInfo installed =
+        installedInfo ?? await resolveInstalledInfo();
+    if (!isUpdateCandidateNewer(installed: installed, candidate: manifest)) {
+      throw const AppUpdateException(
+        'Refusing to install an older or identical version.',
+      );
+    }
+    final File target = await targetApkFile(manifest);
+    return platform.startBackgroundDownload(
+      url: manifest.apkUrl,
+      destinationPath: target.path,
+      expectedSha256: manifest.sha256,
+      displayVersion: manifest.displayVersion,
+      tagName: manifest.tagName,
+      sizeBytes: manifest.sizeBytes,
+    );
+  }
+
+  Future<void> cancelBackgroundDownload() =>
+      platform.cancelBackgroundDownload();
+
+  Future<BackgroundDownloadState?> getBackgroundDownloadStatus() =>
+      platform.getBackgroundDownloadStatus();
+
+  Future<void> clearBackgroundDownloadStatus() =>
+      platform.clearBackgroundDownloadStatus();
+
+  Future<File> verifyDownloadedApkArchive({
+    required File apkFile,
+    required AppUpdateManifest manifest,
+    InstalledAppInfo? installedInfo,
+  }) async {
+    final InstalledAppInfo installed =
+        installedInfo ?? await resolveInstalledInfo();
+    try {
+      final ApkArchiveInfo? archive = await platform.inspectApkArchive(apkFile);
+      if (archive != null) {
+        if (archive.packageName != installed.packageName) {
+          throw AppUpdateException(
+            'APK package ID mismatch (${archive.packageName}).',
+          );
+        }
+        if (archive.versionCode < installed.versionCode) {
+          throw AppUpdateException(
+            'Refusing downgrade APK (versionCode ${archive.versionCode} < ${installed.versionCode}).',
+          );
+        }
+        if (archive.signingCertSha256 != null &&
+            installed.signingCertSha256 != null &&
+            archive.signingCertSha256 != installed.signingCertSha256) {
+          throw const AppUpdateException(
+            'APK signature does not match the installed app (debug vs release '
+            'or different signing key). Export a backup, uninstall Ateno, and '
+            'install manually.',
+          );
+        }
+      }
+      return apkFile;
+    } on Object {
+      await _deleteIfExists(apkFile);
+      rethrow;
+    }
+  }
+
   Future<File> downloadAndVerify({
     required AppUpdateManifest manifest,
     InstalledAppInfo? installedInfo,
@@ -1116,13 +1371,7 @@ class AppUpdateService {
       );
     }
 
-    final String directoryPath = await platform.downloadDirectoryPath();
-    final Directory directory = Directory(directoryPath);
-    await directory.create(recursive: true);
-    final String safeTag = (manifest.tagName ?? 'v${manifest.versionCode}')
-        .replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
-    final String sep = Platform.pathSeparator;
-    final File target = File('$directoryPath${sep}ateno-$safeTag.apk');
+    final File target = await targetApkFile(manifest);
     final File temp = File('${target.path}.part');
 
     int resumeFrom = 0;
@@ -1164,6 +1413,10 @@ class AppUpdateService {
         received += chunk.length;
         onProgress?.call(received, expectedTotal);
       }
+      if (cancelToken?.isCancelled ?? false) {
+        keepPartialOnCancel = true;
+        throw const AppUpdateCancelledException();
+      }
       await sink.flush();
       await sink.close();
       sink = null;
@@ -1181,31 +1434,13 @@ class AppUpdateService {
         );
       }
 
-      final ApkArchiveInfo? archive = await platform.inspectApkArchive(temp);
-      if (archive != null) {
-        if (archive.packageName != installed.packageName) {
-          throw AppUpdateException(
-            'APK package ID mismatch (${archive.packageName}).',
-          );
-        }
-        if (archive.versionCode < installed.versionCode) {
-          throw AppUpdateException(
-            'Refusing downgrade APK (versionCode ${archive.versionCode} < ${installed.versionCode}).',
-          );
-        }
-        if (archive.signingCertSha256 != null &&
-            installed.signingCertSha256 != null &&
-            archive.signingCertSha256 != installed.signingCertSha256) {
-          throw const AppUpdateException(
-            'APK signature does not match the installed app (debug vs release '
-            'or different signing key). Export a backup, uninstall Ateno, and '
-            'install manually.',
-          );
-        }
-      }
-
       await _deleteIfExists(target);
-      return await temp.rename(target.path);
+      final File moved = await temp.rename(target.path);
+      return await verifyDownloadedApkArchive(
+        apkFile: moved,
+        manifest: manifest,
+        installedInfo: installed,
+      );
     } on AppUpdateCancelledException {
       keepPartialOnCancel = true;
       rethrow;

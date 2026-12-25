@@ -9,9 +9,21 @@ import 'app_update.dart';
 
 enum AppUpdateCheckStatus { idle, checking, upToDate, updateAvailable, error }
 
+enum AppUpdatePhase {
+  prompt,
+  downloading,
+  verifying,
+  installing,
+  permissionRequired,
+  readyToInstall,
+  installCancelled,
+  error,
+}
+
 class AppUpdateControllerState {
   const AppUpdateControllerState({
     this.status = AppUpdateCheckStatus.idle,
+    this.phase = AppUpdatePhase.prompt,
     this.includePrereleases = true,
     this.installed,
     this.pendingResult,
@@ -19,9 +31,14 @@ class AppUpdateControllerState {
     this.lastCheckedAt,
     this.errorMessage,
     this.dialogVisible = false,
+    this.receivedBytes = 0,
+    this.totalBytes,
+    this.downloadedApk,
+    this.downloadError,
   });
 
   final AppUpdateCheckStatus status;
+  final AppUpdatePhase phase;
   final bool includePrereleases;
   final InstalledAppInfo? installed;
   final AppUpdateCheckResult? pendingResult;
@@ -29,9 +46,22 @@ class AppUpdateControllerState {
   final DateTime? lastCheckedAt;
   final String? errorMessage;
   final bool dialogVisible;
+  final int receivedBytes;
+  final int? totalBytes;
+  final File? downloadedApk;
+  final String? downloadError;
+
+  bool get isDownloadingOrVerifying =>
+      phase == AppUpdatePhase.downloading || phase == AppUpdatePhase.verifying;
+
+  bool get hasActiveUpdateFlow =>
+      pendingResult != null &&
+      phase != AppUpdatePhase.prompt &&
+      phase != AppUpdatePhase.error;
 
   AppUpdateControllerState copyWith({
     AppUpdateCheckStatus? status,
+    AppUpdatePhase? phase,
     bool? includePrereleases,
     InstalledAppInfo? installed,
     AppUpdateCheckResult? pendingResult,
@@ -41,9 +71,17 @@ class AppUpdateControllerState {
     String? errorMessage,
     bool clearError = false,
     bool? dialogVisible,
+    int? receivedBytes,
+    int? totalBytes,
+    bool clearTotalBytes = false,
+    File? downloadedApk,
+    bool clearDownloadedApk = false,
+    String? downloadError,
+    bool clearDownloadError = false,
   }) {
     return AppUpdateControllerState(
       status: status ?? this.status,
+      phase: phase ?? this.phase,
       includePrereleases: includePrereleases ?? this.includePrereleases,
       installed: installed ?? this.installed,
       pendingResult: clearPendingResult
@@ -54,23 +92,110 @@ class AppUpdateControllerState {
       lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       dialogVisible: dialogVisible ?? this.dialogVisible,
+      receivedBytes: receivedBytes ?? this.receivedBytes,
+      totalBytes: clearTotalBytes ? null : (totalBytes ?? this.totalBytes),
+      downloadedApk: clearDownloadedApk
+          ? null
+          : (downloadedApk ?? this.downloadedApk),
+      downloadError: clearDownloadError
+          ? null
+          : (downloadError ?? this.downloadError),
     );
   }
 }
 
-class AppUpdateController extends StateNotifier<AppUpdateControllerState> {
+class AppUpdateController extends StateNotifier<AppUpdateControllerState>
+    with WidgetsBindingObserver {
   AppUpdateController({
     required this.service,
     required this.config,
     this.clock = DateTime.now,
     this.persistPreferences = true,
-  }) : super(const AppUpdateControllerState());
+  }) : super(const AppUpdateControllerState()) {
+    WidgetsBinding.instance.addObserver(this);
+    service.setBackgroundListeners(
+      onStateChanged: _handleBackgroundStateChanged,
+      onOpenUpdateRequested: () {
+        unawaited(
+          syncBackgroundDownload(
+            autoOpenIfCompleted: true,
+            forceShowDialog: true,
+          ),
+        );
+      },
+    );
+  }
 
   final AppUpdateService service;
   final AppUpdateConfig config;
   final AppUpdateClock clock;
   final bool persistPreferences;
   bool _initialized = false;
+  AppUpdateCancelToken? _cancelToken;
+  String? _completingPath;
+
+  @override
+  void dispose() {
+    service.setBackgroundListeners(
+      onStateChanged: null,
+      onOpenUpdateRequested: null,
+    );
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    if (service.supportsBackgroundDownload) {
+      unawaited(syncBackgroundDownload(autoOpenIfCompleted: true));
+    }
+    if (this.state.phase == AppUpdatePhase.permissionRequired &&
+        this.state.downloadedApk != null) {
+      unawaited(_recheckPermissionOnResume());
+    } else if (this.state.phase == AppUpdatePhase.readyToInstall &&
+        !(this.state.pendingResult?.decision == AppUpdateDecision.mandatory)) {
+      unawaited(_recheckInstallResultOnResume());
+    }
+  }
+
+  Future<void> _recheckPermissionOnResume() async {
+    try {
+      final bool granted = await service.canRequestPackageInstalls();
+      if (!mounted || state.phase != AppUpdatePhase.permissionRequired) return;
+      if (granted) {
+        await launchInstaller();
+      }
+    } on Object {
+      // Keep the manual Try again button available if checking fails.
+    }
+  }
+
+  Future<void> _recheckInstallResultOnResume() async {
+    try {
+      final InstalledAppInfo current = await service.resolveInstalledInfo();
+      if (!mounted || state.phase != AppUpdatePhase.readyToInstall) return;
+      final InstalledAppInfo? previous = state.pendingResult?.installed;
+      if (previous != null && current.versionCode > previous.versionCode) {
+        await service.clearBackgroundDownloadStatus();
+        if (!mounted) return;
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.upToDate,
+          phase: AppUpdatePhase.prompt,
+          installed: current,
+          dialogVisible: false,
+          clearPendingResult: true,
+          clearDownloadedApk: true,
+          clearDownloadError: true,
+        );
+        return;
+      }
+      state = state.copyWith(phase: AppUpdatePhase.installCancelled);
+    } on Object {
+      if (!mounted) return;
+      state = state.copyWith(phase: AppUpdatePhase.installCancelled);
+    }
+  }
 
   Future<void> loadInstalledInfoOnly() async {
     bool includePrereleases = state.includePrereleases;
@@ -136,6 +261,14 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState> {
       lastCheckedAt: lastCheck,
     );
 
+    if (service.supportsBackgroundDownload) {
+      await syncBackgroundDownload(autoOpenIfCompleted: true);
+      if (!mounted) return;
+      if (state.hasActiveUpdateFlow) {
+        return;
+      }
+    }
+
     final DateTime now = clock().toUtc();
     if (lastCheck != null &&
         now.difference(lastCheck) < AppUpdatePreferences.autoCheckInterval) {
@@ -154,6 +287,12 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState> {
 
   Future<AppUpdateCheckResult?> checkForUpdates({required bool manual}) async {
     if (state.status == AppUpdateCheckStatus.checking) return null;
+    if (state.hasActiveUpdateFlow) {
+      if (manual) {
+        showPendingDialog();
+      }
+      return state.pendingResult;
+    }
     final Uri? endpoint = config.manifestUrl;
     if (endpoint == null) return null;
 
@@ -180,10 +319,13 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState> {
       if (result.decision == AppUpdateDecision.none) {
         state = state.copyWith(
           status: AppUpdateCheckStatus.upToDate,
+          phase: AppUpdatePhase.prompt,
           installed: result.installed,
           latestCheckedManifest: result.manifest,
           lastCheckedAt: now,
           clearPendingResult: true,
+          clearDownloadedApk: true,
+          clearDownloadError: true,
           dialogVisible: false,
         );
         return result;
@@ -203,10 +345,13 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState> {
 
       state = state.copyWith(
         status: AppUpdateCheckStatus.updateAvailable,
+        phase: AppUpdatePhase.prompt,
         installed: result.installed,
         pendingResult: result,
         latestCheckedManifest: result.manifest,
         lastCheckedAt: now,
+        clearDownloadedApk: true,
+        clearDownloadError: true,
         dialogVisible: manual || !suppressedByDismiss,
       );
       return result;
@@ -227,17 +372,375 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState> {
     }
   }
 
+  Future<void> syncBackgroundDownload({
+    bool autoOpenIfCompleted = false,
+    bool forceShowDialog = false,
+  }) async {
+    if (!service.supportsBackgroundDownload) return;
+    try {
+      final BackgroundDownloadState? bg = await service
+          .getBackgroundDownloadStatus();
+      if (!mounted || bg == null) return;
+      await _applyBackgroundState(
+        bg,
+        autoOpenIfCompleted: autoOpenIfCompleted,
+        forceShowDialog: forceShowDialog,
+      );
+    } on Object {
+      // Background state sync must not produce spurious startup errors.
+    }
+  }
+
+  void _handleBackgroundStateChanged(BackgroundDownloadState bg) {
+    if (!mounted) return;
+    unawaited(_applyBackgroundState(bg, autoOpenIfCompleted: true));
+  }
+
+  Future<void> _applyBackgroundState(
+    BackgroundDownloadState bg, {
+    required bool autoOpenIfCompleted,
+    bool forceShowDialog = false,
+  }) async {
+    if (!mounted) return;
+    switch (bg.status) {
+      case BackgroundDownloadStatus.idle:
+        return;
+      case BackgroundDownloadStatus.downloading:
+        _ensurePendingManifestFromBackground(bg);
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.updateAvailable,
+          phase: AppUpdatePhase.downloading,
+          receivedBytes: bg.receivedBytes,
+          totalBytes: bg.totalBytes ?? state.pendingResult?.manifest?.sizeBytes,
+          clearDownloadError: true,
+          dialogVisible: forceShowDialog ? true : state.dialogVisible,
+        );
+      case BackgroundDownloadStatus.verifying:
+        _ensurePendingManifestFromBackground(bg);
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.updateAvailable,
+          phase: AppUpdatePhase.verifying,
+          receivedBytes: bg.receivedBytes,
+          totalBytes: bg.totalBytes ?? state.pendingResult?.manifest?.sizeBytes,
+          clearDownloadError: true,
+          dialogVisible: forceShowDialog ? true : state.dialogVisible,
+        );
+      case BackgroundDownloadStatus.completed:
+        final String? path = bg.destinationPath;
+        if (path == null || path.isEmpty) return;
+        if (_completingPath == path &&
+            (state.phase == AppUpdatePhase.installing ||
+                state.phase == AppUpdatePhase.permissionRequired ||
+                state.phase == AppUpdatePhase.readyToInstall)) {
+          if (forceShowDialog) {
+            state = state.copyWith(dialogVisible: true);
+          }
+          return;
+        }
+        final File apk = File(path);
+        if (!apk.existsSync()) {
+          await service.clearBackgroundDownloadStatus();
+          if (!mounted) return;
+          if (state.phase == AppUpdatePhase.downloading ||
+              state.phase == AppUpdatePhase.verifying) {
+            state = state.copyWith(
+              phase: AppUpdatePhase.prompt,
+              clearDownloadedApk: true,
+            );
+          }
+          return;
+        }
+        _ensurePendingManifestFromBackground(bg);
+        final AppUpdateManifest? manifest = state.pendingResult?.manifest;
+        if (manifest == null) return;
+
+        // If the completed APK is for an already-installed versionCode, clear stale state.
+        final InstalledAppInfo installed =
+            state.installed ?? await service.resolveInstalledInfo();
+        _completingPath = path;
+        try {
+          final File verified = await service.verifyDownloadedApkArchive(
+            apkFile: apk,
+            manifest: manifest,
+            installedInfo: installed,
+          );
+          if (!mounted) return;
+          state = state.copyWith(
+            status: AppUpdateCheckStatus.updateAvailable,
+            downloadedApk: verified,
+            clearDownloadError: true,
+            dialogVisible: autoOpenIfCompleted || forceShowDialog
+                ? true
+                : state.dialogVisible,
+          );
+          if (autoOpenIfCompleted || forceShowDialog) {
+            await launchInstaller();
+          }
+        } on Object catch (error) {
+          _completingPath = null;
+          await service.clearBackgroundDownloadStatus();
+          if (!mounted) return;
+          state = state.copyWith(
+            phase: AppUpdatePhase.error,
+            clearDownloadedApk: true,
+            downloadError: error is AppUpdateException
+                ? error.message
+                : 'Update verification failed. Please try again.',
+            dialogVisible: true,
+          );
+        }
+      case BackgroundDownloadStatus.cancelled:
+        _completingPath = null;
+        if (state.phase == AppUpdatePhase.downloading ||
+            state.phase == AppUpdatePhase.verifying) {
+          state = state.copyWith(
+            phase: AppUpdatePhase.prompt,
+            receivedBytes: 0,
+            clearDownloadedApk: true,
+            clearDownloadError: true,
+          );
+        }
+      case BackgroundDownloadStatus.error:
+        _completingPath = null;
+        if (state.phase == AppUpdatePhase.downloading ||
+            state.phase == AppUpdatePhase.verifying ||
+            forceShowDialog) {
+          state = state.copyWith(
+            status: AppUpdateCheckStatus.updateAvailable,
+            phase: AppUpdatePhase.error,
+            downloadError:
+                bg.errorMessage ?? 'Update failed. Please try again.',
+            dialogVisible: forceShowDialog ? true : state.dialogVisible,
+          );
+        }
+    }
+  }
+
+  void _ensurePendingManifestFromBackground(BackgroundDownloadState bg) {
+    if (state.pendingResult?.manifest != null) return;
+    final String? rawUrl = bg.url;
+    final String? sha = bg.expectedSha256;
+    if (rawUrl == null || sha == null || sha.isEmpty) return;
+    final Uri? parsedUri = Uri.tryParse(rawUrl);
+    if (parsedUri == null || !isAllowedAppUpdateUri(parsedUri)) return;
+    final InstalledAppInfo installed =
+        state.installed ??
+        const InstalledAppInfo(
+          packageName: 'com.ateno.app',
+          versionName: '1.0.0',
+          versionCode: 1,
+        );
+    final int nextCode = installed.versionCode + 1;
+    final AppUpdateManifest manifest = AppUpdateManifest(
+      versionCode: nextCode,
+      versionName: bg.displayVersion ?? 'Update',
+      apkUrl: parsedUri,
+      sha256: sha,
+      tagName: bg.tagName ?? bg.displayVersion,
+      sizeBytes: bg.totalBytes,
+      hasExplicitVersionCode: false,
+    );
+    state = state.copyWith(
+      status: AppUpdateCheckStatus.updateAvailable,
+      pendingResult: AppUpdateCheckResult(
+        installed: installed,
+        decision: AppUpdateDecision.optional,
+        manifest: manifest,
+      ),
+      latestCheckedManifest: state.latestCheckedManifest ?? manifest,
+    );
+  }
+
+  Future<void> startUpdate() async {
+    final AppUpdateCheckResult? pending = state.pendingResult;
+    final AppUpdateManifest? manifest = pending?.manifest;
+    if (pending == null || manifest == null) return;
+    if (state.phase == AppUpdatePhase.downloading ||
+        state.phase == AppUpdatePhase.verifying) {
+      return;
+    }
+
+    _completingPath = null;
+    state = state.copyWith(
+      phase: AppUpdatePhase.downloading,
+      receivedBytes: 0,
+      totalBytes: manifest.sizeBytes,
+      clearDownloadedApk: true,
+      clearDownloadError: true,
+    );
+
+    if (service.supportsBackgroundDownload) {
+      try {
+        await service.startBackgroundDownload(
+          manifest: manifest,
+          installedInfo: pending.installed,
+        );
+      } on Object catch (error) {
+        if (!mounted) return;
+        state = state.copyWith(
+          phase: AppUpdatePhase.error,
+          downloadError: error is AppUpdateException
+              ? error.message
+              : 'Could not start background download.',
+        );
+      }
+      return;
+    }
+
+    final AppUpdateCancelToken token = AppUpdateCancelToken();
+    _cancelToken = token;
+    try {
+      final File apk = await service.downloadAndVerify(
+        manifest: manifest,
+        installedInfo: pending.installed,
+        cancelToken: token,
+        onProgress: (int received, int? total) {
+          if (!mounted) return;
+          final int? effectiveTotal = total ?? manifest.sizeBytes;
+          final bool finishedTransfer =
+              effectiveTotal != null &&
+              effectiveTotal > 0 &&
+              received >= effectiveTotal;
+          state = state.copyWith(
+            phase: finishedTransfer && state.phase == AppUpdatePhase.downloading
+                ? AppUpdatePhase.verifying
+                : state.phase,
+            receivedBytes: received,
+            totalBytes: effectiveTotal,
+          );
+        },
+      );
+      if (!mounted) return;
+      _cancelToken = null;
+      state = state.copyWith(downloadedApk: apk, clearDownloadError: true);
+      await launchInstaller();
+    } on AppUpdateCancelledException {
+      _cancelToken = null;
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: AppUpdatePhase.prompt,
+        receivedBytes: 0,
+        clearDownloadError: true,
+      );
+    } on Object catch (error) {
+      _cancelToken = null;
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: AppUpdatePhase.error,
+        downloadError: error is AppUpdateException
+            ? error.message
+            : 'Update failed. Please try again.',
+      );
+    }
+  }
+
+  Future<void> cancelDownload() async {
+    _cancelToken?.cancel();
+    _cancelToken = null;
+    if (service.supportsBackgroundDownload) {
+      await service.cancelBackgroundDownload();
+    }
+    if (!mounted) return;
+    state = state.copyWith(
+      phase: AppUpdatePhase.prompt,
+      receivedBytes: 0,
+      clearDownloadedApk: true,
+      clearDownloadError: true,
+    );
+  }
+
+  Future<void> launchInstaller() async {
+    final File? apk = state.downloadedApk;
+    if (apk == null) return;
+    state = state.copyWith(
+      phase: AppUpdatePhase.installing,
+      clearDownloadError: true,
+    );
+    try {
+      final AppUpdateInstallResult result = await service.install(apk);
+      if (!mounted) return;
+      switch (result) {
+        case AppUpdateInstallResult.permissionRequired:
+          state = state.copyWith(
+            phase: AppUpdatePhase.permissionRequired,
+            dialogVisible: true,
+          );
+        case AppUpdateInstallResult.installLaunched:
+          state = state.copyWith(
+            phase: AppUpdatePhase.readyToInstall,
+            dialogVisible: true,
+          );
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: AppUpdatePhase.error,
+        downloadError: error is AppUpdateException
+            ? error.message
+            : 'Update failed. Please try again.',
+      );
+    }
+  }
+
+  Future<void> openPermissionSettings() async {
+    try {
+      await service.openInstallPermissionSettings();
+    } on Object catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(
+        phase: AppUpdatePhase.error,
+        downloadError: error is AppUpdateException
+            ? error.message
+            : 'Could not open Android install permission settings.',
+      );
+    }
+  }
+
+  void retry() {
+    final File? apk = state.downloadedApk;
+    if (apk != null && apk.existsSync()) {
+      unawaited(launchInstaller());
+    } else {
+      unawaited(startUpdate());
+    }
+  }
+
   void showPendingDialog() {
     if (state.pendingResult == null) return;
     state = state.copyWith(dialogVisible: true);
   }
 
-  Future<void> dismissDialog() async {
-    final String? tag = state.pendingResult?.manifest?.displayVersion;
+  /// Hides the dialog temporarily without canceling an active download or
+  /// marking the version as dismissed.
+  void hideDialog() {
     final bool mandatory =
         state.pendingResult?.decision == AppUpdateDecision.mandatory;
     if (mandatory) return;
     state = state.copyWith(dialogVisible: false);
+  }
+
+  Future<void> dismissDialog() async {
+    if (state.isDownloadingOrVerifying) {
+      hideDialog();
+      return;
+    }
+    final String? tag = state.pendingResult?.manifest?.displayVersion;
+    final bool mandatory =
+        state.pendingResult?.decision == AppUpdateDecision.mandatory;
+    if (mandatory) return;
+    final bool shouldClearBg =
+        state.phase == AppUpdatePhase.error ||
+        state.phase == AppUpdatePhase.installCancelled ||
+        state.phase == AppUpdatePhase.readyToInstall ||
+        state.phase == AppUpdatePhase.permissionRequired;
+    state = state.copyWith(
+      dialogVisible: false,
+      phase: shouldClearBg ? AppUpdatePhase.prompt : state.phase,
+      clearDownloadError: true,
+    );
+    if (shouldClearBg && service.supportsBackgroundDownload) {
+      await service.clearBackgroundDownloadStatus();
+    }
     if (persistPreferences && tag != null) {
       await AppUpdatePreferences.setDismissedTag(tag);
     }
@@ -285,7 +788,6 @@ class _AppUpdateHostState extends ConsumerState<AppUpdateHost> {
       return widget.child;
     }
     final bool mandatory = result.decision == AppUpdateDecision.mandatory;
-    final AppUpdateService service = ref.read(appUpdateServiceProvider);
     final AppUpdateController controller = ref.read(
       appUpdateControllerProvider.notifier,
     );
@@ -296,7 +798,15 @@ class _AppUpdateHostState extends ConsumerState<AppUpdateHost> {
         Positioned.fill(
           child: ModalBarrier(
             dismissible: !mandatory,
-            onDismiss: mandatory ? null : controller.dismissDialog,
+            onDismiss: mandatory
+                ? null
+                : () {
+                    if (updateState.isDownloadingOrVerifying) {
+                      controller.hideDialog();
+                    } else {
+                      unawaited(controller.dismissDialog());
+                    }
+                  },
             color: Colors.black54,
           ),
         ),
@@ -308,12 +818,9 @@ class _AppUpdateHostState extends ConsumerState<AppUpdateHost> {
                   '${manifest.displayVersion}_${manifest.sha256}',
                 ),
                 manifest: manifest,
-                installedInfo: result.installed,
                 mandatory: mandatory,
-                service: service,
-                onDismiss: () {
-                  unawaited(controller.dismissDialog());
-                },
+                updateState: updateState,
+                controller: controller,
               ),
             ),
           ),
@@ -323,198 +830,19 @@ class _AppUpdateHostState extends ConsumerState<AppUpdateHost> {
   }
 }
 
-enum _UpdateDialogPhase {
-  prompt,
-  downloading,
-  verifying,
-  installing,
-  permissionRequired,
-  readyToInstall,
-  installCancelled,
-  error,
-}
-
-class AppUpdateDialog extends StatefulWidget {
+class AppUpdateDialog extends StatelessWidget {
   const AppUpdateDialog({
     required this.manifest,
     required this.mandatory,
-    required this.service,
-    required this.onDismiss,
-    this.installedInfo,
+    required this.updateState,
+    required this.controller,
     super.key,
   });
 
   final AppUpdateManifest manifest;
-  final InstalledAppInfo? installedInfo;
   final bool mandatory;
-  final AppUpdateService service;
-  final VoidCallback onDismiss;
-
-  @override
-  State<AppUpdateDialog> createState() => _AppUpdateDialogState();
-}
-
-class _AppUpdateDialogState extends State<AppUpdateDialog>
-    with WidgetsBindingObserver {
-  _UpdateDialogPhase _phase = _UpdateDialogPhase.prompt;
-  int _receivedBytes = 0;
-  int? _totalBytes;
-  String? _error;
-  File? _apk;
-  AppUpdateCancelToken? _cancelToken;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    _cancelToken?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || !mounted) return;
-    if (_phase == _UpdateDialogPhase.permissionRequired && _apk != null) {
-      unawaited(_recheckPermissionOnResume());
-    } else if (_phase == _UpdateDialogPhase.readyToInstall &&
-        !widget.mandatory) {
-      unawaited(_recheckInstallResultOnResume());
-    }
-  }
-
-  Future<void> _recheckPermissionOnResume() async {
-    try {
-      final bool granted = await widget.service.canRequestPackageInstalls();
-      if (!mounted || _phase != _UpdateDialogPhase.permissionRequired) return;
-      if (granted) {
-        await _launchInstaller();
-      }
-    } on Object {
-      // Keep the manual Retry button available if checking fails.
-    }
-  }
-
-  Future<void> _recheckInstallResultOnResume() async {
-    try {
-      final InstalledAppInfo current = await widget.service
-          .resolveInstalledInfo();
-      if (!mounted || _phase != _UpdateDialogPhase.readyToInstall) return;
-      final InstalledAppInfo? previous = widget.installedInfo;
-      if (previous != null && current.versionCode > previous.versionCode) {
-        widget.onDismiss();
-        return;
-      }
-      setState(() => _phase = _UpdateDialogPhase.installCancelled);
-    } on Object {
-      if (!mounted) return;
-      setState(() => _phase = _UpdateDialogPhase.installCancelled);
-    }
-  }
-
-  Future<void> _startUpdate() async {
-    final AppUpdateCancelToken token = AppUpdateCancelToken();
-    _cancelToken = token;
-    setState(() {
-      _phase = _UpdateDialogPhase.downloading;
-      _receivedBytes = 0;
-      _totalBytes = widget.manifest.sizeBytes;
-      _error = null;
-      _apk = null;
-    });
-    try {
-      final File apk = await widget.service.downloadAndVerify(
-        manifest: widget.manifest,
-        installedInfo: widget.installedInfo,
-        cancelToken: token,
-        onProgress: (int received, int? total) {
-          if (!mounted) return;
-          final int? effectiveTotal = total ?? widget.manifest.sizeBytes;
-          final bool finishedTransfer =
-              effectiveTotal != null &&
-              effectiveTotal > 0 &&
-              received >= effectiveTotal;
-          setState(() {
-            _receivedBytes = received;
-            _totalBytes = effectiveTotal;
-            if (finishedTransfer && _phase == _UpdateDialogPhase.downloading) {
-              _phase = _UpdateDialogPhase.verifying;
-            }
-          });
-        },
-      );
-      if (!mounted) return;
-      _cancelToken = null;
-      _apk = apk;
-      await _launchInstaller();
-    } on AppUpdateCancelledException {
-      _cancelToken = null;
-      if (!mounted) return;
-      setState(() {
-        _phase = _UpdateDialogPhase.prompt;
-        _error = null;
-      });
-    } on Object catch (error) {
-      _cancelToken = null;
-      _showError(error);
-    }
-  }
-
-  void _cancelDownload() {
-    _cancelToken?.cancel();
-  }
-
-  Future<void> _launchInstaller() async {
-    final File? apk = _apk;
-    if (apk == null) return;
-    setState(() {
-      _phase = _UpdateDialogPhase.installing;
-      _error = null;
-    });
-    try {
-      final AppUpdateInstallResult result = await widget.service.install(apk);
-      if (!mounted) return;
-      switch (result) {
-        case AppUpdateInstallResult.permissionRequired:
-          setState(() => _phase = _UpdateDialogPhase.permissionRequired);
-        case AppUpdateInstallResult.installLaunched:
-          setState(() => _phase = _UpdateDialogPhase.readyToInstall);
-      }
-    } on Object catch (error) {
-      _showError(error);
-    }
-  }
-
-  Future<void> _openPermissionSettings() async {
-    try {
-      await widget.service.openInstallPermissionSettings();
-    } on Object catch (error) {
-      _showError(error);
-    }
-  }
-
-  void _showError(Object error) {
-    if (!mounted) return;
-    setState(() {
-      _phase = _UpdateDialogPhase.error;
-      _error = error is AppUpdateException
-          ? error.message
-          : 'Update failed. Please try again.';
-    });
-  }
-
-  void _retry() {
-    if (_apk != null && _apk!.existsSync()) {
-      unawaited(_launchInstaller());
-    } else {
-      _apk = null;
-      unawaited(_startUpdate());
-    }
-  }
+  final AppUpdateControllerState updateState;
+  final AppUpdateController controller;
 
   static String _formatBytes(int bytes) {
     if (bytes >= 1024 * 1024) {
@@ -523,20 +851,13 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
     return '${(bytes / 1024).ceil()} KB';
   }
 
-  static String _excerptNotes(String notes) {
-    final String trimmed = notes.trim();
-    if (trimmed.length <= 400) return trimmed;
-    return '${trimmed.substring(0, 397)}...';
-  }
-
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final AppUpdateManifest manifest = widget.manifest;
-    final String? notes = manifest.releaseNotes;
+    final AppUpdatePhase phase = updateState.phase;
     return AlertDialog(
       scrollable: true,
-      title: Text(widget.mandatory ? 'Update required' : 'Update available'),
+      title: Text(mandatory ? 'Update required' : 'Update available'),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -544,11 +865,11 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              widget.mandatory
+              mandatory
                   ? 'A new version of Ateno is required to continue.'
                   : 'A new version of Ateno is ready to install.',
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 4,
@@ -567,32 +888,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                if (manifest.prerelease)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.secondaryContainer,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      'Prerelease',
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: theme.colorScheme.onSecondaryContainer,
-                      ),
-                    ),
-                  ),
               ],
             ),
-            if (notes != null) ...<Widget>[
-              const SizedBox(height: 12),
-              Text('Release notes', style: theme.textTheme.titleSmall),
-              const SizedBox(height: 4),
-              Text(_excerptNotes(notes)),
-            ],
-            if (_phase != _UpdateDialogPhase.prompt) ...<Widget>[
+            if (phase != AppUpdatePhase.prompt) ...<Widget>[
               const SizedBox(height: 16),
               ..._buildStatus(theme),
             ],
@@ -604,52 +902,52 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
   }
 
   List<Widget> _buildStatus(ThemeData theme) {
-    switch (_phase) {
-      case _UpdateDialogPhase.prompt:
+    switch (updateState.phase) {
+      case AppUpdatePhase.prompt:
         return const <Widget>[];
-      case _UpdateDialogPhase.downloading:
-        final int? total = _totalBytes;
+      case AppUpdatePhase.downloading:
+        final int? total = updateState.totalBytes ?? manifest.sizeBytes;
         final double? progress = total != null && total > 0
-            ? (_receivedBytes / total).clamp(0.0, 1.0).toDouble()
+            ? (updateState.receivedBytes / total).clamp(0.0, 1.0).toDouble()
             : null;
         return <Widget>[
           LinearProgressIndicator(value: progress),
           const SizedBox(height: 8),
-          Text(_downloadLabel()),
+          Text(_downloadLabel(total)),
         ];
-      case _UpdateDialogPhase.verifying:
+      case AppUpdatePhase.verifying:
         return const <Widget>[
           LinearProgressIndicator(),
           SizedBox(height: 8),
           Text('Verifying SHA-256 checksum and APK signature…'),
         ];
-      case _UpdateDialogPhase.installing:
+      case AppUpdatePhase.installing:
         return const <Widget>[
           LinearProgressIndicator(),
           SizedBox(height: 8),
           Text('Starting Android installer…'),
         ];
-      case _UpdateDialogPhase.permissionRequired:
+      case AppUpdatePhase.permissionRequired:
         return const <Widget>[
           Text(
             'Android needs permission to install unknown apps from Ateno. '
             'Open settings, enable "Allow from this source", then return here.',
           ),
         ];
-      case _UpdateDialogPhase.readyToInstall:
+      case AppUpdatePhase.readyToInstall:
         return const <Widget>[
           Text(
             'Confirm the Android installer prompt to finish updating Ateno.',
           ),
         ];
-      case _UpdateDialogPhase.installCancelled:
+      case AppUpdatePhase.installCancelled:
         return const <Widget>[
           Text('Installation was canceled or did not complete.'),
         ];
-      case _UpdateDialogPhase.error:
+      case AppUpdatePhase.error:
         return <Widget>[
           Text(
-            _error ?? 'Update failed. Please try again.',
+            updateState.downloadError ?? 'Update failed. Please try again.',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.error,
             ),
@@ -658,73 +956,89 @@ class _AppUpdateDialogState extends State<AppUpdateDialog>
     }
   }
 
-  String _downloadLabel() {
-    final int? total = _totalBytes;
+  String _downloadLabel(int? total) {
     if (total != null && total > 0) {
-      final int percent = ((_receivedBytes / total) * 100)
+      final int percent = ((updateState.receivedBytes / total) * 100)
           .clamp(0, 100)
           .round();
       return 'Downloading… $percent% '
-          '(${_formatBytes(_receivedBytes)} / ${_formatBytes(total)})';
+          '(${_formatBytes(updateState.receivedBytes)} / ${_formatBytes(total)})';
     }
-    return 'Downloading… ${_formatBytes(_receivedBytes)}';
+    return 'Downloading… ${_formatBytes(updateState.receivedBytes)}';
   }
 
   List<Widget> _buildActions() {
-    final bool mandatory = widget.mandatory;
-    switch (_phase) {
-      case _UpdateDialogPhase.prompt:
+    switch (updateState.phase) {
+      case AppUpdatePhase.prompt:
         return <Widget>[
           if (!mandatory)
-            TextButton(onPressed: widget.onDismiss, child: const Text('Later')),
+            TextButton(
+              onPressed: () => unawaited(controller.dismissDialog()),
+              child: const Text('Later'),
+            ),
           FilledButton(
-            onPressed: _startUpdate,
-            child: const Text('Update now'),
+            onPressed: () => unawaited(controller.startUpdate()),
+            child: const Text('Update'),
           ),
         ];
-      case _UpdateDialogPhase.downloading:
-        return <Widget>[
-          TextButton(onPressed: _cancelDownload, child: const Text('Cancel')),
-        ];
-      case _UpdateDialogPhase.verifying:
-      case _UpdateDialogPhase.installing:
-        return const <Widget>[];
-      case _UpdateDialogPhase.permissionRequired:
+      case AppUpdatePhase.downloading:
         return <Widget>[
           if (!mandatory)
-            TextButton(onPressed: widget.onDismiss, child: const Text('Later')),
+            TextButton(
+              onPressed: controller.hideDialog,
+              child: const Text('Hide'),
+            ),
+          TextButton(
+            onPressed: () => unawaited(controller.cancelDownload()),
+            child: const Text('Cancel'),
+          ),
+        ];
+      case AppUpdatePhase.verifying:
+      case AppUpdatePhase.installing:
+        return <Widget>[
+          if (!mandatory)
+            TextButton(
+              onPressed: controller.hideDialog,
+              child: const Text('Hide'),
+            ),
+        ];
+      case AppUpdatePhase.permissionRequired:
+        return <Widget>[
+          if (!mandatory)
+            TextButton(
+              onPressed: () => unawaited(controller.dismissDialog()),
+              child: const Text('Later'),
+            ),
           OutlinedButton(
-            onPressed: _openPermissionSettings,
+            onPressed: () => unawaited(controller.openPermissionSettings()),
             child: const Text('Open settings'),
           ),
           FilledButton(
-            onPressed: _launchInstaller,
+            onPressed: () => unawaited(controller.launchInstaller()),
             child: const Text('Try again'),
           ),
         ];
-      case _UpdateDialogPhase.readyToInstall:
+      case AppUpdatePhase.readyToInstall:
+      case AppUpdatePhase.installCancelled:
         return <Widget>[
           if (!mandatory)
-            TextButton(onPressed: widget.onDismiss, child: const Text('Close')),
+            TextButton(
+              onPressed: () => unawaited(controller.dismissDialog()),
+              child: const Text('Later'),
+            ),
           FilledButton(
-            onPressed: _launchInstaller,
-            child: const Text('Install update'),
-          ),
-        ];
-      case _UpdateDialogPhase.installCancelled:
-        return <Widget>[
-          if (!mandatory)
-            TextButton(onPressed: widget.onDismiss, child: const Text('Later')),
-          FilledButton(
-            onPressed: _launchInstaller,
+            onPressed: () => unawaited(controller.launchInstaller()),
             child: const Text('Install again'),
           ),
         ];
-      case _UpdateDialogPhase.error:
+      case AppUpdatePhase.error:
         return <Widget>[
           if (!mandatory)
-            TextButton(onPressed: widget.onDismiss, child: const Text('Later')),
-          FilledButton(onPressed: _retry, child: const Text('Retry')),
+            TextButton(
+              onPressed: () => unawaited(controller.dismissDialog()),
+              child: const Text('Later'),
+            ),
+          FilledButton(onPressed: controller.retry, child: const Text('Retry')),
         ];
     }
   }

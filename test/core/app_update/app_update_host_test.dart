@@ -34,13 +34,28 @@ String _manifestJson({
   'releaseNotes': ?releaseNotes,
 });
 
-class _FakePlatform implements AppUpdatePlatform {
-  _FakePlatform({this.installed = 1, this.canInstall = true});
+class _FakePlatform extends AppUpdatePlatform {
+  _FakePlatform({
+    this.installed = 1,
+    this.canInstall = true,
+    this.useBackgroundDownload = false,
+    this.downloadDir = 'unused',
+  });
 
   int installed;
   bool canInstall;
+  final bool useBackgroundDownload;
+  String downloadDir;
   int settingsOpened = 0;
+  int startBgCalls = 0;
+  int cancelBgCalls = 0;
+  int clearBgCalls = 0;
+  BackgroundDownloadState? bgState;
+  void Function(BackgroundDownloadState state)? _onBgStateChanged;
   final List<File> installedApks = <File>[];
+
+  @override
+  bool get supportsBackgroundDownload => useBackgroundDownload;
 
   @override
   Future<int> installedVersionCode() async => installed;
@@ -56,7 +71,7 @@ class _FakePlatform implements AppUpdatePlatform {
   Future<ApkArchiveInfo?> inspectApkArchive(File apk) async => null;
 
   @override
-  Future<String> downloadDirectoryPath() async => 'unused';
+  Future<String> downloadDirectoryPath() async => downloadDir;
 
   @override
   Future<bool> canRequestPackageInstalls() async => canInstall;
@@ -70,6 +85,62 @@ class _FakePlatform implements AppUpdatePlatform {
   Future<AppUpdateInstallResult> installApk(File apk) async {
     installedApks.add(apk);
     return AppUpdateInstallResult.installLaunched;
+  }
+
+  @override
+  void setBackgroundListeners({
+    void Function(BackgroundDownloadState state)? onStateChanged,
+    VoidCallback? onOpenUpdateRequested,
+  }) {
+    _onBgStateChanged = onStateChanged;
+  }
+
+  @override
+  Future<BackgroundDownloadState?> startBackgroundDownload({
+    required Uri url,
+    required String destinationPath,
+    required String expectedSha256,
+    required String displayVersion,
+    String? tagName,
+    int? sizeBytes,
+  }) async {
+    startBgCalls += 1;
+    bgState = BackgroundDownloadState(
+      status: BackgroundDownloadStatus.downloading,
+      url: url.toString(),
+      destinationPath: destinationPath,
+      expectedSha256: expectedSha256,
+      displayVersion: displayVersion,
+      tagName: tagName,
+      receivedBytes: 0,
+      totalBytes: sizeBytes,
+    );
+    return bgState;
+  }
+
+  void emitBgState(BackgroundDownloadState state) {
+    bgState = state;
+    _onBgStateChanged?.call(state);
+  }
+
+  @override
+  Future<void> cancelBackgroundDownload() async {
+    cancelBgCalls += 1;
+    bgState = const BackgroundDownloadState(
+      status: BackgroundDownloadStatus.cancelled,
+    );
+  }
+
+  @override
+  Future<BackgroundDownloadState?> getBackgroundDownloadStatus() async =>
+      bgState;
+
+  @override
+  Future<void> clearBackgroundDownloadStatus() async {
+    clearBgCalls += 1;
+    bgState = const BackgroundDownloadState(
+      status: BackgroundDownloadStatus.idle,
+    );
   }
 }
 
@@ -157,27 +228,31 @@ void main() {
   });
 
   group('AppUpdateHost & AppUpdateDialog', () {
-    testWidgets('shows version, size, prerelease badge, notes, and defers', (
-      WidgetTester tester,
-    ) async {
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async => _manifestJson(),
-      );
+    testWidgets(
+      'shows clean version and size without release notes or status badge, and defers',
+      (WidgetTester tester) async {
+        final _TestUpdateService service = _TestUpdateService(
+          platform: _FakePlatform(installed: 1),
+          fetcher: (Uri uri) async => _manifestJson(),
+        );
 
-      await _pumpHost(tester, config: _testConfig, service: service);
+        await _pumpHost(tester, config: _testConfig, service: service);
 
-      expect(find.text('Update available'), findsOneWidget);
-      expect(find.text('v1.0.1+2'), findsOneWidget);
-      expect(find.text('· 10.0 MB'), findsOneWidget);
-      expect(find.text('Prerelease'), findsOneWidget);
-      expect(find.text('Bug fixes and speed-ups.'), findsOneWidget);
+        expect(find.text('Update available'), findsOneWidget);
+        expect(find.text('v1.0.1+2'), findsOneWidget);
+        expect(find.text('· 10.0 MB'), findsOneWidget);
+        expect(find.text('Update'), findsOneWidget);
+        expect(find.text('Later'), findsOneWidget);
+        expect(find.text('Prerelease'), findsNothing);
+        expect(find.text('Release notes'), findsNothing);
+        expect(find.text('Bug fixes and speed-ups.'), findsNothing);
 
-      await tester.tap(find.text('Later'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Later'));
+        await tester.pumpAndSettle();
 
-      expect(find.text('Update available'), findsNothing);
-    });
+        expect(find.text('Update available'), findsNothing);
+      },
+    );
 
     testWidgets('throttle skips repeated auto-check within 12h window', (
       WidgetTester tester,
@@ -235,16 +310,17 @@ void main() {
       );
 
       await _pumpHost(tester, config: _testConfig, service: service);
-      await tester.tap(find.text('Update now'));
+      await tester.tap(find.text('Update'));
       await tester.pump();
 
       expect(find.textContaining('50%'), findsOneWidget);
+      expect(find.text('Hide'), findsOneWidget);
       expect(find.text('Cancel'), findsOneWidget);
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Update now'), findsOneWidget);
+      expect(find.text('Update'), findsOneWidget);
     });
 
     testWidgets(
@@ -261,7 +337,7 @@ void main() {
         );
 
         await _pumpHost(tester, config: _testConfig, service: service);
-        await tester.tap(find.text('Update now'));
+        await tester.tap(find.text('Update'));
         await tester.pumpAndSettle();
 
         expect(find.text('Open settings'), findsOneWidget);
@@ -314,7 +390,7 @@ void main() {
       );
 
       await _pumpHost(tester, config: _testConfig, service: service);
-      await tester.tap(find.text('Update now'));
+      await tester.tap(find.text('Update'));
       await tester.pumpAndSettle();
 
       expect(
@@ -396,6 +472,133 @@ void main() {
           isFalse,
         );
         expect(await AppUpdatePreferences.getIncludePrereleases(), isFalse);
+      },
+    );
+
+    testWidgets(
+      'hiding dialog keeps download running across navigation and reattaches in Settings',
+      (WidgetTester tester) async {
+        final Completer<File> gate = Completer<File>();
+        final _FakePlatform platform = _FakePlatform(installed: 1);
+        final _TestUpdateService service = _TestUpdateService(
+          platform: platform,
+          fetcher: (Uri uri) async => _manifestJson(),
+          onDownload: (onProgress, cancelToken) {
+            onProgress?.call(512, 1024);
+            return gate.future;
+          },
+        );
+
+        await tester.binding.setSurfaceSize(const Size(411, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: service,
+          child: const SettingsScreen(),
+        );
+
+        await tester.tap(find.text('Update'));
+        await tester.pump();
+        expect(find.textContaining('Downloading… 50%'), findsOneWidget);
+
+        // Hide dialog instead of canceling.
+        await tester.tap(find.text('Hide'));
+        await tester.pumpAndSettle();
+        expect(find.text('Update available'), findsNothing);
+
+        // Settings reflects active background progress and reopens dialog cleanly.
+        await tester.scrollUntilVisible(
+          find.text('Check for updates'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Downloading update… 50%'), findsOneWidget);
+
+        await tester.tap(find.text('Check for updates'));
+        await tester.pump();
+        expect(find.text('Update available'), findsOneWidget);
+        expect(find.textContaining('Downloading… 50%'), findsOneWidget);
+
+        // Barrier dismissal during download also preserves active download.
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
+        expect(find.text('Update available'), findsNothing);
+
+        // Download finishes off-dialog and launches Android installer without error.
+        gate.complete(File('ateno-2.apk'));
+        await tester.pumpAndSettle();
+        expect(platform.installedApks, hasLength(1));
+        expect(find.text('Update failed. Please try again.'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'background service download survives paused/resumed lifecycle and installs on return',
+      (WidgetTester tester) async {
+        final Directory tempDir = Directory.systemTemp.createTempSync(
+          'ateno_bg_test_',
+        );
+        addTearDown(() {
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+        final File stagedApk = File('${tempDir.path}/ateno-1.0.1.apk')
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+
+        final _FakePlatform platform = _FakePlatform(
+          installed: 1,
+          useBackgroundDownload: true,
+          downloadDir: tempDir.path,
+        );
+        final _TestUpdateService service = _TestUpdateService(
+          platform: platform,
+          fetcher: (Uri uri) async => _manifestJson(),
+        );
+
+        await _pumpHost(tester, config: _testConfig, service: service);
+        await tester.tap(find.text('Update'));
+        await tester.pump();
+        await tester.pump();
+        expect(platform.startBgCalls, 1);
+        expect(platform.cancelBgCalls, 0);
+
+        // Dismiss dialog & move app to background / Recents.
+        await tester.tap(find.text('Hide'));
+        await tester.pumpAndSettle();
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+
+        // Native foreground service progresses & completes while app is paused.
+        platform.bgState = BackgroundDownloadState(
+          status: BackgroundDownloadStatus.completed,
+          url: 'https://example.com/ateno-1.0.1.apk',
+          destinationPath: stagedApk.path,
+          expectedSha256: _validSha,
+          displayVersion: 'v1.0.1+2',
+          tagName: 'v1.0.1+2',
+          receivedBytes: 10485760,
+          totalBytes: 10485760,
+        );
+
+        // Returning to app syncs background state cleanly & launches installer.
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(platform.cancelBgCalls, 0);
+        expect(platform.installedApks, hasLength(1));
+        expect(platform.installedApks.single.path, stagedApk.path);
+        expect(find.text('Update failed. Please try again.'), findsNothing);
+        expect(
+          find.textContaining('Confirm the Android installer prompt'),
+          findsOneWidget,
+        );
       },
     );
   });

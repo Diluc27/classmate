@@ -48,7 +48,7 @@ AppUpdateManifest _manifest({
   hasExplicitVersionCode: hasExplicitVersionCode,
 );
 
-class _FakePlatform implements AppUpdatePlatform {
+class _FakePlatform extends AppUpdatePlatform {
   _FakePlatform({
     this.installed = 1,
     this.installedCertSha,
@@ -782,5 +782,37 @@ void main() {
         expect(blockedPlatform.installedApks, isEmpty);
       },
     );
+
+    test('BackgroundDownloadState.fromMap parses wire statuses cleanly', () {
+      final BackgroundDownloadState downloading =
+          BackgroundDownloadState.fromMap(<Object?, Object?>{
+            'status': 'downloading',
+            'url': 'https://example.com/ateno.apk',
+            'destinationPath': '/data/cache/updates/ateno.apk',
+            'expectedSha256': 'ABCD',
+            'displayVersion': 'v1.0.3+4',
+            'tagName': 'v1.0.3-pr25-pr26.1234567',
+            'receivedBytes': 512,
+            'totalBytes': 1024,
+            'updatedAtMs': 999,
+          });
+      expect(downloading.status, BackgroundDownloadStatus.downloading);
+      expect(downloading.expectedSha256, 'abcd');
+      expect(downloading.receivedBytes, 512);
+      expect(downloading.totalBytes, 1024);
+
+      final BackgroundDownloadState completed = BackgroundDownloadState.fromMap(
+        <Object?, Object?>{
+          'status': 'completed',
+          'destinationPath': '/data/cache/updates/ateno.apk',
+        },
+      );
+      expect(completed.status, BackgroundDownloadStatus.completed);
+
+      final BackgroundDownloadState unknown = BackgroundDownloadState.fromMap(
+        <Object?, Object?>{'status': 'unexpected'},
+      );
+      expect(unknown.status, BackgroundDownloadStatus.idle);
+    });
   });
 }

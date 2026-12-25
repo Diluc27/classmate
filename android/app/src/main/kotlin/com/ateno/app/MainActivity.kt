@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.app.AlarmManager
 import android.content.Context
 import android.provider.Settings
@@ -91,6 +93,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var appUpdateChannel: MethodChannel? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra(AppUpdateDownloadService.EXTRA_OPEN_UPDATE_INSTALL, false) == true) {
+            mainHandler.post {
+                appUpdateChannel?.invokeMethod("onOpenUpdateFromNotification", null)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(AppUpdateDownloadService.EXTRA_OPEN_UPDATE_INSTALL, false)) {
+            mainHandler.post {
+                appUpdateChannel?.invokeMethod("onOpenUpdateFromNotification", null)
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -156,8 +180,14 @@ class MainActivity : FlutterActivity() {
             }
 
         // Custom in-app update channel
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_UPDATE_CHANNEL)
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_UPDATE_CHANNEL)
+        appUpdateChannel = channel
+        AppUpdateDownloadService.listener = { payload ->
+            mainHandler.post {
+                appUpdateChannel?.invokeMethod("onDownloadStateChanged", payload)
+            }
+        }
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getInstalledVersionCode" -> {
                         try {
@@ -223,6 +253,49 @@ class MainActivity : FlutterActivity() {
                             result.error("DOWNLOAD_DIR_ERROR", error.message, null)
                         }
                     }
+                    "startBackgroundDownload" -> {
+                        val url = call.argument<String>("url")
+                        val dest = call.argument<String>("destinationPath")
+                        val sha = call.argument<String>("expectedSha256")
+                        val displayVersion = call.argument<String>("displayVersion") ?: "Ateno update"
+                        val tagName = call.argument<String>("tagName")
+                        val sizeBytes = (call.argument<Number>("sizeBytes"))?.toLong()
+                        if (url.isNullOrBlank() || dest.isNullOrBlank() || sha.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "Missing background download parameters", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val updatesRoot = File(cacheDir, "updates").canonicalFile
+                            val destCanonical = File(dest).canonicalFile
+                            if (!destCanonical.path.startsWith(updatesRoot.path + File.separator)) {
+                                result.error("INVALID_PATH", "Download destination must reside in cache/updates", null)
+                                return@setMethodCallHandler
+                            }
+                            AppUpdateDownloadService.start(
+                                context = this,
+                                url = url,
+                                destinationPath = destCanonical.absolutePath,
+                                expectedSha256 = sha,
+                                displayVersion = displayVersion,
+                                tagName = tagName,
+                                sizeBytes = sizeBytes,
+                            )
+                            result.success(AppUpdateDownloadService.currentStatusMap(this))
+                        } catch (error: Exception) {
+                            result.error("BACKGROUND_DOWNLOAD_ERROR", error.message, null)
+                        }
+                    }
+                    "cancelBackgroundDownload" -> {
+                        AppUpdateDownloadService.cancel(this)
+                        result.success(null)
+                    }
+                    "getBackgroundDownloadStatus" -> {
+                        result.success(AppUpdateDownloadService.currentStatusMap(this))
+                    }
+                    "clearBackgroundDownloadStatus" -> {
+                        AppUpdateDownloadService.clearStatus(this)
+                        result.success(null)
+                    }
                     "canRequestPackageInstalls" -> {
                         val allowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             packageManager.canRequestPackageInstalls()
@@ -282,5 +355,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        if (AppUpdateDownloadService.listener != null) {
+            AppUpdateDownloadService.listener = null
+        }
+        appUpdateChannel = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }

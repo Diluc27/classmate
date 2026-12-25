@@ -505,7 +505,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
   }
 
   Future<void> _checkForUpdates() async {
+    final updateStateBefore = ref.read(appUpdateControllerProvider);
     final controller = ref.read(appUpdateControllerProvider.notifier);
+    if (updateStateBefore.hasActiveUpdateFlow) {
+      controller.showPendingDialog();
+      return;
+    }
     final result = await controller.checkForUpdates(manual: true);
     if (!mounted) return;
     final updateState = ref.read(appUpdateControllerProvider);
@@ -545,6 +550,28 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
 
   String _buildUpdateSubtitle(AppUpdateControllerState updateState) {
     final String base = _formatInstalledVersion(updateState.installed);
+    if (updateState.phase == AppUpdatePhase.downloading) {
+      final int? total =
+          updateState.totalBytes ??
+          updateState.pendingResult?.manifest?.sizeBytes;
+      if (total != null && total > 0) {
+        final int pct = ((updateState.receivedBytes / total) * 100)
+            .clamp(0, 100)
+            .round();
+        return '$base · Downloading update… $pct%';
+      }
+      return '$base · Downloading update…';
+    }
+    if (updateState.phase == AppUpdatePhase.verifying) {
+      return '$base · Verifying update…';
+    }
+    if (updateState.phase == AppUpdatePhase.permissionRequired ||
+        updateState.phase == AppUpdatePhase.readyToInstall ||
+        updateState.phase == AppUpdatePhase.installCancelled) {
+      final ver =
+          updateState.pendingResult?.manifest?.displayVersion ?? 'update';
+      return '$base · Ready to install $ver';
+    }
     return switch (updateState.status) {
       AppUpdateCheckStatus.checking => '$base · Checking GitHub Releases…',
       AppUpdateCheckStatus.upToDate =>
