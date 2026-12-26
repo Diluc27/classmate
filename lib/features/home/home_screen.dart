@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/utils/navigation.dart';
 
 import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../core/database/app_database.dart';
 import '../../core/utils/date_utils.dart' as app_utils;
 import '../../core/utils/constants.dart' as constants;
@@ -22,6 +24,8 @@ class HomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final today = DateTime.now();
 
     final subjectsAsync = ref.watch(subjectListProvider);
@@ -106,240 +110,258 @@ class HomeScreen extends ConsumerWidget {
       edgeOffset: 8,
       strokeWidth: 2.5,
       child: SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ─── TODAY'S CLASSES ──────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 4,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  "TODAY'S CLASSES",
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          sessionsAsync.when(
-            data: (data) {
-              if (data.isEmpty) {
-                return _compactEmptyMessage(
-                  icon: Icons.event_busy,
-                  message: 'No classes today \u2014 enjoy your day off!',
-                );
-              }
-              return Column(
-                children: data.map((session) {
-                  return ref
-                      .watch(getSubjectProvider(session.subjectId))
-                      .when(
-                        data: (subject) {
-                          if (subject == null) return const SizedBox.shrink();
-                          return TodayClassCard(
-                            session: session,
-                            subject: subject,
-                          );
-                        },
-                        loading: () => const SizedBox.shrink(),
-                        error: (_, _) => const SizedBox.shrink(),
-                      );
-                }).toList(),
-              );
-            },
-            loading: () => const SizedBox(height: 100),
-            error: (_, _) => const SizedBox(height: 100),
-          ),
-
-          const SizedBox(height: 24),
-
-          // ─── ATTENDANCE OVERVIEW ──────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 4,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: AppColors.success,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'ATTENDANCE OVERVIEW',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          subjectsAsync.when(
-            data: (data) {
-              if (data.isEmpty) {
-                return _compactEmptyMessage(
-                  icon: Icons.library_books_outlined,
-                  message: 'No subjects yet \u2014 add one to track attendance',
-                );
-              }
-              return Column(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // ─── TODAY'S CLASSES ──────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
                 children: [
-                  SizedBox(
-                    height: 130,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: data.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 10),
-                      itemBuilder: (context, index) {
-                        final subject = data[index];
-                        return ref
-                            .watch(attendanceStatsNotifierProvider(subject.id))
-                            .when(
-                              data: (stats) {
-                                if (stats == null) return const SizedBox.shrink();
-                                return AttendancePill(
-                                  subject: subject,
-                                  stats: stats,
-                                );
-                              },
-                              loading: () => _loadingPill(context),
-                              error: (_, _) => _loadingPill(context),
-                            );
-                      },
+                  Container(
+                    width: 4,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  ref.watch(totalAttendanceBreakdownProvider).when(
-                    data: (bd) {
-                      if (bd == null) return const SizedBox.shrink();
-                      return TotalAttendanceCard(
-                        stats: bd.overall,
-                        slices: bd.slices,
-                        onTap: () => pushPage(
-                          context,
-                          AttendanceDetailScreen(
-                            overallStats: bd.overall,
-                            slices: bd.slices,
-                          ),
-                        ),
-                      );
-                    },
-                    loading: () => const SizedBox(
-                      height: 160,
-                      child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 8),
+                  Text(
+                    "TODAY'S CLASSES",
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted,
+                      letterSpacing: 1.2,
                     ),
-                    error: (_, _) => const SizedBox.shrink(),
                   ),
                 ],
-              );
-            },
-            loading: () => const SizedBox(height: 130),
-            error: (_, _) => const SizedBox(height: 130),
-          ),
-
-          const SizedBox(height: 24),
-
-          // ─── UPCOMING DEADLINES ───────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 4,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: AppColors.warning,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'UPCOMING DEADLINES',
-                  style: TextStyle(
-                    fontFamily: 'Inter',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textMuted,
-                    letterSpacing: 1.2,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-          deadlinesAsync.when(
-            data: (data) {
-              if (data.isEmpty) {
-                return _compactEmptyMessage(
-                  icon: Icons.event_note_outlined,
-                  message: 'No upcoming deadlines',
-                );
-              }
-
-              final today = app_utils.AppDateUtils.normalizeDate(DateTime.now());
-              final upcoming = data.where(
-                (d) => !app_utils.AppDateUtils.normalizeDate(d.dueDate).isBefore(today),
-              ).toList();
-              final overdue = data.where(
-                (d) => app_utils.AppDateUtils.normalizeDate(d.dueDate).isBefore(today),
-              ).toList();
-
-              final allDeadlines = [...upcoming, ...overdue];
-              return Column(
-                children: allDeadlines.map((d) {
-                  final isOverdue = overdue.contains(d);
-                  Color? subjectColor;
-                  if (d.subjectId != null) {
-                    final subject = ref
-                        .watch(getSubjectProvider(d.subjectId!))
-                        .valueOrNull;
-                    if (subject != null) {
-                      subjectColor = Color(
-                        int.parse(subject.colorHex.replaceFirst('#', '0xFF')),
-                      );
-                    }
-                  }
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 3,
-                    ),
-                    child: UpcomingDeadlineChip(
-                      deadline: d,
-                      subjectColor: subjectColor,
-                      isOverdue: isOverdue,
-                    ),
+            sessionsAsync.when(
+              data: (data) {
+                if (data.isEmpty) {
+                  return _compactEmptyMessage(
+                    icon: Icons.event_busy,
+                    message: 'No classes today \u2014 enjoy your day off!',
                   );
-                }).toList(),
-              );
-            },
-            loading: () => const SizedBox(height: 100),
-            error: (_, _) => const SizedBox(height: 100),
-          ),
-        ],
-      ),
+                }
+                return Column(
+                  children: data.map((session) {
+                    return ref
+                        .watch(getSubjectProvider(session.subjectId))
+                        .when(
+                          data: (subject) {
+                            if (subject == null) return const SizedBox.shrink();
+                            return TodayClassCard(
+                              session: session,
+                              subject: subject,
+                            );
+                          },
+                          loading: () => const SizedBox.shrink(),
+                          error: (_, _) => const SizedBox.shrink(),
+                        );
+                  }).toList(),
+                );
+              },
+              loading: () => const SizedBox(height: 100),
+              error: (_, _) => const SizedBox(height: 100),
+            ),
+
+            const SizedBox(height: 24),
+
+            // ─── ATTENDANCE OVERVIEW ──────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: AppColors.success,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'ATTENDANCE OVERVIEW',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            subjectsAsync.when(
+              data: (data) {
+                if (data.isEmpty) {
+                  return _compactEmptyMessage(
+                    icon: Icons.library_books_outlined,
+                    message:
+                        'No subjects yet \u2014 add one to track attendance',
+                  );
+                }
+                return Column(
+                  children: [
+                    SizedBox(
+                      height: 130,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: data.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 10),
+                        itemBuilder: (context, index) {
+                          final subject = data[index];
+                          return ref
+                              .watch(
+                                attendanceStatsNotifierProvider(subject.id),
+                              )
+                              .when(
+                                data: (stats) {
+                                  if (stats == null)
+                                    return const SizedBox.shrink();
+                                  return AttendancePill(
+                                    subject: subject,
+                                    stats: stats,
+                                  );
+                                },
+                                loading: () => _loadingPill(context),
+                                error: (_, _) => _loadingPill(context),
+                              );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    ref
+                        .watch(totalAttendanceBreakdownProvider)
+                        .when(
+                          data: (bd) {
+                            if (bd == null) return const SizedBox.shrink();
+                            return TotalAttendanceCard(
+                              stats: bd.overall,
+                              slices: bd.slices,
+                              onTap: () => pushPage(
+                                context,
+                                AttendanceDetailScreen(
+                                  overallStats: bd.overall,
+                                  slices: bd.slices,
+                                ),
+                              ),
+                            );
+                          },
+                          loading: () => const SizedBox(
+                            height: 160,
+                            child: Center(
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          ),
+                          error: (_, _) => const SizedBox.shrink(),
+                        ),
+                  ],
+                );
+              },
+              loading: () => const SizedBox(height: 130),
+              error: (_, _) => const SizedBox(height: 130),
+            ),
+
+            const SizedBox(height: 24),
+
+            // ─── UPCOMING DEADLINES ───────────────────────────────
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Row(
+                children: [
+                  Container(
+                    width: 4,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: AppColors.warning,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'UPCOMING DEADLINES',
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textMuted,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            deadlinesAsync.when(
+              data: (data) {
+                if (data.isEmpty) {
+                  return _compactEmptyMessage(
+                    icon: Icons.event_note_outlined,
+                    message: 'No upcoming deadlines',
+                  );
+                }
+
+                final today = app_utils.AppDateUtils.normalizeDate(
+                  DateTime.now(),
+                );
+                final upcoming = data
+                    .where(
+                      (d) => !app_utils.AppDateUtils.normalizeDate(
+                        d.dueDate,
+                      ).isBefore(today),
+                    )
+                    .toList();
+                final overdue = data
+                    .where(
+                      (d) => app_utils.AppDateUtils.normalizeDate(
+                        d.dueDate,
+                      ).isBefore(today),
+                    )
+                    .toList();
+
+                final allDeadlines = [...upcoming, ...overdue];
+                return Column(
+                  children: allDeadlines.map((d) {
+                    final isOverdue = overdue.contains(d);
+                    Color? subjectColor;
+                    if (d.subjectId != null) {
+                      final subject = ref
+                          .watch(getSubjectProvider(d.subjectId!))
+                          .valueOrNull;
+                      if (subject != null) {
+                        subjectColor = Color(
+                          int.parse(subject.colorHex.replaceFirst('#', '0xFF')),
+                        );
+                      }
+                    }
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 3,
+                      ),
+                      child: UpcomingDeadlineChip(
+                        deadline: d,
+                        subjectColor: subjectColor,
+                        isOverdue: isOverdue,
+                      ),
+                    );
+                  }).toList(),
+                );
+              },
+              loading: () => const SizedBox(height: 100),
+              error: (_, _) => const SizedBox(height: 100),
+            ),
+          ],
+        ),
       ), // Closing SingleChildScrollView
     ); // Closing RefreshIndicator
   }
@@ -379,7 +401,8 @@ class HomeScreen extends ConsumerWidget {
             Text(
               'Welcome to\nAteno',
               textAlign: TextAlign.center,
-              style: TextStyle(fontFamily: 'Inter', 
+              style: TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 30,
                 fontWeight: FontWeight.w700,
                 color: AppColors.textPrimary,
@@ -394,7 +417,8 @@ class HomeScreen extends ConsumerWidget {
               'Track attendance, manage deadlines,\n'
               'and stay on top of your studies.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontFamily: 'Inter', 
+              style: TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 15,
                 color: AppColors.textMuted,
                 height: 1.6,
@@ -423,7 +447,8 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Text(
                       'Add Your First Class',
-                      style: TextStyle(fontFamily: 'Inter', 
+                      style: TextStyle(
+                        fontFamily: 'Inter',
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                       ),
@@ -458,7 +483,8 @@ class HomeScreen extends ConsumerWidget {
                     const SizedBox(width: 8),
                     Text(
                       'Add a Subject',
-                      style: TextStyle(fontFamily: 'Inter', 
+                      style: TextStyle(
+                        fontFamily: 'Inter',
                         fontSize: 15,
                         fontWeight: FontWeight.w500,
                       ),
@@ -554,7 +580,8 @@ class HomeScreen extends ConsumerWidget {
           Expanded(
             child: Text(
               message,
-              style: TextStyle(fontFamily: 'Inter', 
+              style: TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 13,
                 color: AppColors.textMuted,
               ),

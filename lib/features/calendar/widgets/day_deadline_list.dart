@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/app_colors.dart';
+import '../../../shared/theme/ateno_tokens.dart';
 import '../../../shared/widgets/color_dot.dart';
 import '../../../shared/widgets/animated_entrance.dart';
+import '../../../core/providers/theme_provider.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/database_provider.dart';
 import '../../../core/providers/subject_provider.dart';
@@ -19,6 +21,8 @@ class DayDeadlineList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     if (deadlines.isEmpty) return const SizedBox.shrink();
 
     return Column(
@@ -28,7 +32,8 @@ class DayDeadlineList extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child: Text(
             'Deadlines',
-            style: TextStyle(fontFamily: 'Inter', 
+            style: TextStyle(
+              fontFamily: 'Inter',
               fontSize: 14,
               fontWeight: FontWeight.w600,
               color: AppColors.textPrimary,
@@ -48,6 +53,8 @@ class _DeadlineTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     Color? subjectColor;
     if (deadline.subjectId != null) {
       final subject = ref
@@ -69,44 +76,53 @@ class _DeadlineTile extends ConsumerWidget {
         child: Card(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
           child: ListTile(
-          leading: subjectColor != null ? ColorDot(color: subjectColor) : null,
-          title: Text(
-            deadline.title,
-            style: TextStyle(fontFamily: 'Inter', 
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: AppColors.textPrimary,
+            leading: subjectColor != null
+                ? ColorDot(color: subjectColor)
+                : null,
+            title: Text(
+              deadline.title,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
             ),
-          ),
-          subtitle: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  deadline.type[0].toUpperCase() + deadline.type.substring(1),
-                  style: TextStyle(fontFamily: 'Inter', 
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
+            subtitle: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    deadline.type[0].toUpperCase() + deadline.type.substring(1),
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.primary,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          trailing: IconButton(
-            icon: Icon(
-              deadline.isDone
-                  ? Icons.check_circle
-                  : Icons.radio_button_unchecked,
-              color: deadline.isDone ? AppColors.success : AppColors.textMuted,
+              ],
             ),
-            onPressed: () => _toggleDone(ref),
+            trailing: IconButton(
+              icon: Icon(
+                deadline.isDone
+                    ? Icons.check_circle
+                    : Icons.radio_button_unchecked,
+                color: deadline.isDone
+                    ? AppColors.success
+                    : AppColors.textMuted,
+              ),
+              onPressed: () => _toggleDone(ref),
+            ),
           ),
-        ),
         ),
       ),
     );
@@ -224,7 +240,9 @@ class _DeadlineTile extends ConsumerWidget {
     final db = ref.read(databaseProvider);
     final newIsDone = !deadline.isDone;
     await db.deadlineDao.toggleDone(deadline.id, newIsDone);
-    await NotificationService()
-        .syncDeadlineDoneState(deadline, isDone: newIsDone);
+    await NotificationService().syncDeadlineDoneState(
+      deadline,
+      isDone: newIsDone,
+    );
   }
 }

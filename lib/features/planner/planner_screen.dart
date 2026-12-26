@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
 import '../../shared/widgets/empty_state.dart';
+import '../../core/providers/theme_provider.dart';
 import '../../core/utils/constants.dart';
 import '../../core/utils/navigation.dart';
 import '../../core/utils/date_utils.dart' as app_utils;
@@ -22,6 +24,8 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final deadlinesAsync = ref.watch(deadlineListProvider);
 
     return Scaffold(
@@ -42,9 +46,12 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
           // Filter by type
           final filtered = _selectedFilter == 'All'
               ? deadlines
-              : deadlines.where(
-                  (d) => d.type.toLowerCase() == _selectedFilter.toLowerCase(),
-                ).toList();
+              : deadlines
+                    .where(
+                      (d) =>
+                          d.type.toLowerCase() == _selectedFilter.toLowerCase(),
+                    )
+                    .toList();
 
           if (filtered.isEmpty) {
             return Column(
@@ -54,7 +61,8 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                   child: EmptyState(
                     icon: Icons.assignment_outlined,
                     title: 'No deadlines yet',
-                    subtitle: 'Add assignments, exams, and projects to stay on track',
+                    subtitle:
+                        'Add assignments, exams, and projects to stay on track',
                     actionLabel: 'Add Deadline',
                     onAction: null,
                   ),
@@ -158,7 +166,14 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
   }
 
   Widget _buildFilterBar() {
-    const filterLabels = ['All', 'Assignment', 'Exam', 'Viva', 'Practical', 'Test'];
+    const filterLabels = [
+      'All',
+      'Assignment',
+      'Exam',
+      'Viva',
+      'Practical',
+      'Test',
+    ];
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -174,7 +189,10 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: selected ? AppColors.primary : AppColors.surfaceCard,
                     borderRadius: BorderRadius.circular(22),
@@ -232,7 +250,8 @@ class _SectionHeader extends StatelessWidget {
         const SizedBox(width: 8),
         Text(
           title,
-          style: TextStyle(fontFamily: 'Inter', 
+          style: TextStyle(
+            fontFamily: 'Inter',
             fontSize: 13,
             fontWeight: FontWeight.w600,
             color: color,
