@@ -1008,8 +1008,14 @@ class AppUpdateDialog extends StatelessWidget {
       alpha: isLight ? 0.12 : 0.22,
     );
     final AppUpdatePhase phase = updateState.phase;
-    final String currentVersion = installed?.versionName ?? '';
-    final String newVersion = manifest.versionName;
+    final String rawCurrent = installed?.versionName ?? '';
+    final AppVersion? parsedCurrent = rawCurrent.isNotEmpty
+        ? AppVersion.tryParse(rawCurrent)
+        : null;
+    final String currentVersion = parsedCurrent != null
+        ? '${parsedCurrent.major}.${parsedCurrent.minor}.${parsedCurrent.patch}'
+        : rawCurrent.replaceFirst(RegExp(r'^[vV]'), '');
+    final String newVersion = manifest.cleanVersionName;
     final String versionTrail =
         currentVersion.isNotEmpty && currentVersion != newVersion
         ? 'v$currentVersion → v$newVersion'

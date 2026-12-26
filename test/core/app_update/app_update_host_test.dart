@@ -18,7 +18,7 @@ const String _validSha =
 
 String _manifestJson({
   int versionCode = 2,
-  String versionName = '1.0.5',
+  String versionName = '1.0.5-pr25-pr26.abcdef1',
   bool mandatory = false,
   int? minSupportedVersionCode,
   int sizeBytes = 10485760,
@@ -282,6 +282,7 @@ void main() {
         expect(find.text('Update'), findsOneWidget);
         expect(find.text('Later'), findsOneWidget);
         expect(find.text('Prerelease'), findsNothing);
+        expect(find.textContaining('pr25'), findsNothing);
         expect(find.textContaining('Phone-test prerelease'), findsNothing);
       },
     );

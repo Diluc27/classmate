@@ -311,6 +311,17 @@ class AppUpdateManifest {
           ? 'v$versionName (build $versionCode)'
           : 'v$versionName');
 
+  /// User-facing semantic version string stripped of prerelease/commit suffixes.
+  String get cleanVersionName {
+    final AppVersion? parsed =
+        AppVersion.tryParse(versionName) ??
+        (tagName != null ? AppVersion.tryParse(tagName!) : null);
+    if (parsed != null) {
+      return '${parsed.major}.${parsed.minor}.${parsed.patch}';
+    }
+    return versionName.replaceFirst(RegExp(r'^[vV]'), '');
+  }
+
   AppUpdateManifest mergeManifestAsset(AppUpdateManifest manifestAsset) {
     return AppUpdateManifest(
       versionCode: manifestAsset.versionCode,
