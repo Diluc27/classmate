@@ -814,5 +814,49 @@ void main() {
       );
       expect(unknown.status, BackgroundDownloadStatus.idle);
     });
+
+    test(
+      'sanitizeUpdateReleaseNotes extracts What\'s new and strips metadata',
+      () {
+        const String rawNotes = '''
+## What's new
+- **Aligned Plus Menu:** cleaner pill stack for quick actions
+- Improved [update flow](https://example.com) and animations
+
+---
+Phone-test prerelease build **v1.0.4+5** (`0ab5af4`)
+- **APK:** `ateno.apk` (`186 MB`)
+- **Signing:** Android Debug certificate
+''';
+        final String summary = sanitizeUpdateReleaseNotes(rawNotes);
+        expect(
+          summary,
+          '• Aligned Plus Menu: cleaner pill stack for quick actions\n'
+          '• Improved update flow and animations',
+        );
+        expect(summary, isNot(contains('prerelease')));
+        expect(summary, isNot(contains('**')));
+        expect(summary, isNot(contains('https://')));
+
+        expect(sanitizeUpdateReleaseNotes(null), defaultUpdateWhatsNewFallback);
+        expect(
+          sanitizeUpdateReleaseNotes('   \n---\n '),
+          defaultUpdateWhatsNewFallback,
+        );
+        expect(
+          sanitizeUpdateReleaseNotes(
+            'APK: test.apk\nSHA-256: abc\nAll PRs remain open',
+          ),
+          defaultUpdateWhatsNewFallback,
+        );
+
+        final String long = sanitizeUpdateReleaseNotes(
+          'Update ' * 80,
+          maxLength: 60,
+        );
+        expect(long.length, lessThanOrEqualTo(60));
+        expect(long, endsWith('…'));
+      },
+    );
   });
 }

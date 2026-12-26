@@ -1569,6 +1569,101 @@ class AppUpdatePreferences {
   }
 }
 
+/// Default user-facing message shown when release notes are empty or only
+/// contain internal release metadata.
+const String defaultUpdateWhatsNewFallback =
+    'Bug fixes and stability improvements.';
+
+/// Parses raw GitHub release notes / markdown into a clean, concise user-facing
+/// summary without prerelease/signing metadata, raw markdown formatting, or
+/// URL dumps.
+String sanitizeUpdateReleaseNotes(String? raw, {int maxLength = 320}) {
+  if (raw == null || raw.trim().isEmpty) {
+    return defaultUpdateWhatsNewFallback;
+  }
+
+  final List<String> lines = raw.replaceAll('\r\n', '\n').split('\n');
+  final RegExp whatsNewHeading = RegExp(
+    r'^\s{0,3}#{1,6}\s*(?:what\s*[’\x27]?s\s+new|highlights|changes|release\s+notes)\b.*$',
+    caseSensitive: false,
+  );
+  final RegExp anyHeading = RegExp(r'^\s{0,3}#{1,6}\s+');
+  final RegExp horizontalRule = RegExp(r'^\s*(?:[-*_]\s*){3,}$');
+  final RegExp metadataLine = RegExp(
+    r'(?:^\s*[-*•]?\s*\*\*\s*(?:APK|Signing|Verification|Tests?|Commit|Branch|PR|Tag)\b|^\s*(?:APK|SHA-256|SHA256|Signing|Commit|Branch|Tag)\s*:|phone-test prerelease build|master untouched|all prs remain open|uninstall any old release-signed)',
+    caseSensitive: false,
+  );
+
+  List<String> scopedLines = lines;
+  final int whatsNewIndex = lines.indexWhere(whatsNewHeading.hasMatch);
+  if (whatsNewIndex != -1) {
+    final List<String> extracted = <String>[];
+    for (int i = whatsNewIndex + 1; i < lines.length; i++) {
+      final String line = lines[i];
+      if (horizontalRule.hasMatch(line) || anyHeading.hasMatch(line)) {
+        break;
+      }
+      extracted.add(line);
+    }
+    if (extracted.any((String l) => l.trim().isNotEmpty)) {
+      scopedLines = extracted;
+    }
+  }
+
+  final List<String> cleaned = <String>[];
+  for (final String rawLine in scopedLines) {
+    String line = rawLine.trim();
+    if (line.isEmpty || horizontalRule.hasMatch(line)) {
+      continue;
+    }
+    if (metadataLine.hasMatch(line)) {
+      continue;
+    }
+    // Strip markdown heading markers, blockquotes, HTML tags, links, formatting.
+    line = line.replaceFirst(RegExp(r'^#{1,6}\s*'), '');
+    line = line.replaceFirst(RegExp(r'^>\s*'), '');
+    line = line.replaceAll(RegExp(r'<[^>]+>'), '');
+    line = line.replaceAllMapped(
+      RegExp(r'\[([^\]]+)\]\((?:[^)]+)\)'),
+      (Match m) => m.group(1) ?? '',
+    );
+    line = line.replaceAll(RegExp(r'\*\*|__|~~|`'), '');
+    // Skip bare URL lines or empty punctuation lines after stripping.
+    if (RegExp(r'^https?://\S+$', caseSensitive: false).hasMatch(line)) {
+      continue;
+    }
+    // Normalize list bullets (`- `, `* `, `1. `) into `• `.
+    final RegExpMatch? bulletMatch = RegExp(
+      r'^(?:[-*+•]|\d+\.)\s+(.+)$',
+    ).firstMatch(line);
+    if (bulletMatch != null) {
+      final String item = (bulletMatch.group(1) ?? '').trim();
+      if (item.isEmpty || metadataLine.hasMatch(item)) continue;
+      line = '• $item';
+    }
+    line = line.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    if (line.isEmpty) continue;
+    cleaned.add(line);
+    if (cleaned.length >= 5) break;
+  }
+
+  if (cleaned.isEmpty) {
+    return defaultUpdateWhatsNewFallback;
+  }
+
+  final String combined = cleaned.join('\n');
+  if (combined.length <= maxLength) {
+    return combined;
+  }
+
+  final String slice = combined.substring(0, maxLength - 1);
+  final int lastBreak = slice.lastIndexOf(RegExp(r'[\s\n]'));
+  final String truncated =
+      (lastBreak > maxLength ~/ 2 ? slice.substring(0, lastBreak) : slice)
+          .trimRight();
+  return '$truncated…';
+}
+
 final Provider<AppUpdateConfig> appUpdateConfigProvider =
     Provider<AppUpdateConfig>((ref) => AppUpdateConfig.fromEnvironment());
 

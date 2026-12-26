@@ -182,8 +182,10 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
       darkTheme: AppTheme.build(mode: darkMode, settings: settings),
       themeMode: flutterThemeMode(themePreference),
       routerConfig: _router,
-      builder: (BuildContext context, Widget? child) =>
-          AppUpdateHost(child: child ?? const SizedBox.shrink()),
+      builder: (BuildContext context, Widget? child) => AppUpdateHost(
+        waitForStartupAnimation: true,
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

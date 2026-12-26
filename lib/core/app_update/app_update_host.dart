@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
 import 'app_update.dart';
 
 enum AppUpdateCheckStatus { idle, checking, upToDate, updateAvailable, error }
@@ -130,9 +132,18 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
   final AppUpdateConfig config;
   final AppUpdateClock clock;
   final bool persistPreferences;
+  final Set<String> _sessionDismissedKeys = <String>{};
+
   bool _initialized = false;
+  bool _startupCompleted = true;
+  bool _autoCheckStarted = false;
+  Future<AppUpdateCheckResult?>? _inFlightCheck;
+  bool _inFlightManual = false;
   AppUpdateCancelToken? _cancelToken;
   String? _completingPath;
+
+  String _manifestSessionKey(AppUpdateManifest manifest) =>
+      manifest.tagName ?? '${manifest.versionName}+${manifest.versionCode}';
 
   @override
   void dispose() {
@@ -148,7 +159,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed || !mounted) return;
     if (service.supportsBackgroundDownload) {
-      unawaited(syncBackgroundDownload(autoOpenIfCompleted: true));
+      unawaited(syncBackgroundDownload(autoOpenIfCompleted: _startupCompleted));
     }
     if (this.state.phase == AppUpdatePhase.permissionRequired &&
         this.state.downloadedApk != null) {
@@ -224,9 +235,12 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
     }
   }
 
-  Future<void> initAndMaybeAutoCheck() async {
+  Future<void> initAndMaybeAutoCheck({
+    bool waitForStartupAnimation = false,
+  }) async {
     if (_initialized) return;
     _initialized = true;
+    _startupCompleted = !waitForStartupAnimation;
 
     bool includePrereleases = true;
     DateTime? lastCheck;
@@ -262,19 +276,45 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
     );
 
     if (service.supportsBackgroundDownload) {
-      await syncBackgroundDownload(autoOpenIfCompleted: true);
+      await syncBackgroundDownload(autoOpenIfCompleted: _startupCompleted);
       if (!mounted) return;
       if (state.hasActiveUpdateFlow) {
         return;
       }
     }
 
-    final DateTime now = clock().toUtc();
-    if (lastCheck != null &&
-        now.difference(lastCheck) < AppUpdatePreferences.autoCheckInterval) {
+    if (!_startupCompleted) {
       return;
     }
 
+    await _runAutoCheckIfNeeded();
+  }
+
+  /// Called once the cold-start opening animation finishes and transitions to
+  /// the home screen so update prompts never interrupt the splash sequence.
+  void markStartupAnimationCompleted() {
+    if (!mounted || _startupCompleted) return;
+    _startupCompleted = true;
+    if (_initialized && state.installed != null) {
+      unawaited(_onStartupCompleted());
+    }
+  }
+
+  Future<void> _onStartupCompleted() async {
+    if (!mounted) return;
+    if (service.supportsBackgroundDownload) {
+      await syncBackgroundDownload(autoOpenIfCompleted: true);
+      if (!mounted) return;
+      if (state.hasActiveUpdateFlow) {
+        return;
+      }
+    }
+    await _runAutoCheckIfNeeded();
+  }
+
+  Future<void> _runAutoCheckIfNeeded() async {
+    if (_autoCheckStarted || !mounted) return;
+    _autoCheckStarted = true;
     await checkForUpdates(manual: false);
   }
 
@@ -286,16 +326,41 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
   }
 
   Future<AppUpdateCheckResult?> checkForUpdates({required bool manual}) async {
-    if (state.status == AppUpdateCheckStatus.checking) return null;
     if (state.hasActiveUpdateFlow) {
       if (manual) {
         showPendingDialog();
       }
       return state.pendingResult;
     }
+    if (_inFlightCheck != null) {
+      if (manual) {
+        _inFlightManual = true;
+      }
+      return _inFlightCheck;
+    }
     final Uri? endpoint = config.manifestUrl;
     if (endpoint == null) return null;
 
+    _inFlightManual = manual;
+    final Future<AppUpdateCheckResult?> future = _performCheck(
+      endpoint,
+      initialManual: manual,
+    );
+    _inFlightCheck = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightCheck, future)) {
+        _inFlightCheck = null;
+        _inFlightManual = false;
+      }
+    }
+  }
+
+  Future<AppUpdateCheckResult?> _performCheck(
+    Uri endpoint, {
+    required bool initialManual,
+  }) async {
     state = state.copyWith(
       status: AppUpdateCheckStatus.checking,
       clearError: true,
@@ -316,6 +381,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
       }
       if (!mounted) return null;
 
+      final bool effectiveManual = initialManual || _inFlightManual;
       if (result.decision == AppUpdateDecision.none) {
         state = state.copyWith(
           status: AppUpdateCheckStatus.upToDate,
@@ -331,17 +397,16 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
         return result;
       }
 
-      String? dismissedTag;
-      if (!manual && persistPreferences) {
-        dismissedTag = await AppUpdatePreferences.getDismissedTag();
-      }
+      final AppUpdateManifest? candidate = result.manifest;
       final bool isMandatory = result.decision == AppUpdateDecision.mandatory;
-      final String? candidateTag = result.manifest?.displayVersion;
-      final bool suppressedByDismiss =
-          !manual &&
+      final String? sessionKey = candidate != null
+          ? _manifestSessionKey(candidate)
+          : null;
+      final bool suppressedInSession =
+          !effectiveManual &&
           !isMandatory &&
-          dismissedTag != null &&
-          dismissedTag == candidateTag;
+          sessionKey != null &&
+          _sessionDismissedKeys.contains(sessionKey);
 
       state = state.copyWith(
         status: AppUpdateCheckStatus.updateAvailable,
@@ -352,22 +417,38 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
         lastCheckedAt: now,
         clearDownloadedApk: true,
         clearDownloadError: true,
-        dialogVisible: manual || !suppressedByDismiss,
+        dialogVisible: effectiveManual || !suppressedInSession,
       );
       return result;
     } on AppUpdateException catch (error) {
       if (!mounted) return null;
-      state = state.copyWith(
-        status: AppUpdateCheckStatus.error,
-        errorMessage: error.message,
-      );
+      final bool effectiveManual = initialManual || _inFlightManual;
+      if (effectiveManual) {
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.error,
+          errorMessage: error.message,
+        );
+      } else {
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.idle,
+          clearError: true,
+        );
+      }
       return null;
     } on Object {
       if (!mounted) return null;
-      state = state.copyWith(
-        status: AppUpdateCheckStatus.error,
-        errorMessage: 'Could not check for updates.',
-      );
+      final bool effectiveManual = initialManual || _inFlightManual;
+      if (effectiveManual) {
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.error,
+          errorMessage: 'Could not check for updates.',
+        );
+      } else {
+        state = state.copyWith(
+          status: AppUpdateCheckStatus.idle,
+          clearError: true,
+        );
+      }
       return null;
     }
   }
@@ -393,7 +474,9 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
 
   void _handleBackgroundStateChanged(BackgroundDownloadState bg) {
     if (!mounted) return;
-    unawaited(_applyBackgroundState(bg, autoOpenIfCompleted: true));
+    unawaited(
+      _applyBackgroundState(bg, autoOpenIfCompleted: _startupCompleted),
+    );
   }
 
   Future<void> _applyBackgroundState(
@@ -454,7 +537,6 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
         final AppUpdateManifest? manifest = state.pendingResult?.manifest;
         if (manifest == null) return;
 
-        // If the completed APK is for an already-installed versionCode, clear stale state.
         final InstalledAppInfo installed =
             state.installed ?? await service.resolveInstalledInfo();
         _completingPath = path;
@@ -560,11 +642,13 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
       return;
     }
 
+    final bool mandatory = pending.decision == AppUpdateDecision.mandatory;
     _completingPath = null;
     state = state.copyWith(
       phase: AppUpdatePhase.downloading,
       receivedBytes: 0,
       totalBytes: manifest.sizeBytes,
+      dialogVisible: mandatory,
       clearDownloadedApk: true,
       clearDownloadError: true,
     );
@@ -579,6 +663,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
         if (!mounted) return;
         state = state.copyWith(
           phase: AppUpdatePhase.error,
+          dialogVisible: true,
           downloadError: error is AppUpdateException
               ? error.message
               : 'Could not start background download.',
@@ -627,6 +712,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
       if (!mounted) return;
       state = state.copyWith(
         phase: AppUpdatePhase.error,
+        dialogVisible: true,
         downloadError: error is AppUpdateException
             ? error.message
             : 'Update failed. Please try again.',
@@ -675,6 +761,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
       if (!mounted) return;
       state = state.copyWith(
         phase: AppUpdatePhase.error,
+        dialogVisible: true,
         downloadError: error is AppUpdateException
             ? error.message
             : 'Update failed. Please try again.',
@@ -724,10 +811,13 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
       hideDialog();
       return;
     }
-    final String? tag = state.pendingResult?.manifest?.displayVersion;
+    final AppUpdateManifest? manifest = state.pendingResult?.manifest;
     final bool mandatory =
         state.pendingResult?.decision == AppUpdateDecision.mandatory;
     if (mandatory) return;
+    if (manifest != null) {
+      _sessionDismissedKeys.add(_manifestSessionKey(manifest));
+    }
     final bool shouldClearBg =
         state.phase == AppUpdatePhase.error ||
         state.phase == AppUpdatePhase.installCancelled ||
@@ -740,9 +830,6 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
     );
     if (shouldClearBg && service.supportsBackgroundDownload) {
       await service.clearBackgroundDownloadStatus();
-    }
-    if (persistPreferences && tag != null) {
-      await AppUpdatePreferences.setDismissedTag(tag);
     }
   }
 }
@@ -757,24 +844,68 @@ appUpdateControllerProvider =
 
 /// Hosts startup update checks and renders the update dialog above routes.
 class AppUpdateHost extends ConsumerStatefulWidget {
-  const AppUpdateHost({required this.child, super.key});
+  const AppUpdateHost({
+    required this.child,
+    this.waitForStartupAnimation = false,
+    super.key,
+  });
 
   final Widget child;
+  final bool waitForStartupAnimation;
 
   @override
   ConsumerState<AppUpdateHost> createState() => _AppUpdateHostState();
 }
 
-class _AppUpdateHostState extends ConsumerState<AppUpdateHost> {
+class _AppUpdateHostState extends ConsumerState<AppUpdateHost>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(
-        ref.read(appUpdateControllerProvider.notifier).initAndMaybeAutoCheck(),
+        ref
+            .read(appUpdateControllerProvider.notifier)
+            .initAndMaybeAutoCheck(
+              waitForStartupAnimation: widget.waitForStartupAnimation,
+            ),
       );
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  bool _handleOverlayBackPress() {
+    final AppUpdateControllerState updateState = ref.read(
+      appUpdateControllerProvider,
+    );
+    if (!updateState.dialogVisible) return false;
+    final bool mandatory =
+        updateState.pendingResult?.decision == AppUpdateDecision.mandatory;
+    if (mandatory) return true;
+    final AppUpdateController controller = ref.read(
+      appUpdateControllerProvider.notifier,
+    );
+    if (updateState.isDownloadingOrVerifying) {
+      controller.hideDialog();
+    } else {
+      unawaited(controller.dismissDialog());
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    if (Router.maybeOf(context) != null) {
+      return false;
+    }
+    return _handleOverlayBackPress();
   }
 
   @override
@@ -784,48 +915,62 @@ class _AppUpdateHostState extends ConsumerState<AppUpdateHost> {
     );
     final AppUpdateCheckResult? result = updateState.pendingResult;
     final AppUpdateManifest? manifest = result?.manifest;
-    if (!updateState.dialogVisible || result == null || manifest == null) {
-      return widget.child;
-    }
-    final bool mandatory = result.decision == AppUpdateDecision.mandatory;
-    final AppUpdateController controller = ref.read(
-      appUpdateControllerProvider.notifier,
-    );
+    final bool hasRouter = Router.maybeOf(context) != null;
 
-    return Stack(
-      children: <Widget>[
-        widget.child,
-        Positioned.fill(
-          child: ModalBarrier(
-            dismissible: !mandatory,
-            onDismiss: mandatory
-                ? null
-                : () {
-                    if (updateState.isDownloadingOrVerifying) {
-                      controller.hideDialog();
-                    } else {
-                      unawaited(controller.dismissDialog());
-                    }
-                  },
-            color: Colors.black54,
+    Widget content;
+    if (!updateState.dialogVisible || result == null || manifest == null) {
+      content = widget.child;
+    } else {
+      final bool mandatory = result.decision == AppUpdateDecision.mandatory;
+      final AppUpdateController controller = ref.read(
+        appUpdateControllerProvider.notifier,
+      );
+      final AtenoTokens tokens = AtenoTokens.of(context);
+
+      content = Stack(
+        children: <Widget>[
+          widget.child,
+          Positioned.fill(
+            child: ModalBarrier(
+              dismissible: !mandatory,
+              onDismiss: mandatory
+                  ? null
+                  : () {
+                      if (updateState.isDownloadingOrVerifying) {
+                        controller.hideDialog();
+                      } else {
+                        unawaited(controller.dismissDialog());
+                      }
+                    },
+              color: tokens.scrim,
+            ),
           ),
-        ),
-        Positioned.fill(
-          child: SafeArea(
-            child: Center(
-              child: AppUpdateDialog(
-                key: ValueKey<String>(
-                  '${manifest.displayVersion}_${manifest.sha256}',
+          Positioned.fill(
+            child: SafeArea(
+              child: Center(
+                child: AppUpdateDialog(
+                  key: ValueKey<String>(
+                    '${manifest.displayVersion}_${manifest.sha256}',
+                  ),
+                  manifest: manifest,
+                  installed: updateState.installed ?? result.installed,
+                  mandatory: mandatory,
+                  updateState: updateState,
+                  controller: controller,
                 ),
-                manifest: manifest,
-                mandatory: mandatory,
-                updateState: updateState,
-                controller: controller,
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      );
+    }
+
+    if (!hasRouter) {
+      return content;
+    }
+    return BackButtonListener(
+      onBackButtonPressed: () async => _handleOverlayBackPress(),
+      child: content,
     );
   }
 }
@@ -836,10 +981,12 @@ class AppUpdateDialog extends StatelessWidget {
     required this.mandatory,
     required this.updateState,
     required this.controller,
+    this.installed,
     super.key,
   });
 
   final AppUpdateManifest manifest;
+  final InstalledAppInfo? installed;
   final bool mandatory;
   final AppUpdateControllerState updateState;
   final AppUpdateController controller;
@@ -853,11 +1000,58 @@ class AppUpdateDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
+    final AtenoTokens tokens = AtenoTokens.of(context);
+    final bool isLight = tokens.mode == AppColorMode.light;
+    final bool isAmoled = tokens.mode == AppColorMode.amoled;
+    final Color accentFg = isLight ? tokens.primary : tokens.primaryLight;
+    final Color badgeBg = tokens.primary.withValues(
+      alpha: isLight ? 0.12 : 0.22,
+    );
     final AppUpdatePhase phase = updateState.phase;
+    final String currentVersion = installed?.versionName ?? '';
+    final String newVersion = manifest.versionName;
+    final String versionTrail =
+        currentVersion.isNotEmpty && currentVersion != newVersion
+        ? 'v$currentVersion → v$newVersion'
+        : 'v$newVersion';
+    final String? sizeLabel = manifest.sizeBytes != null
+        ? _formatBytes(manifest.sizeBytes!)
+        : null;
+    final String whatsNewSummary = sanitizeUpdateReleaseNotes(
+      manifest.releaseNotes,
+    );
+
     return AlertDialog(
+      backgroundColor: tokens.surfaceCard,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.radius.lg),
+        side: BorderSide(
+          color: isAmoled ? tokens.border : tokens.borderSubtle,
+          width: 1.0,
+        ),
+      ),
       scrollable: true,
-      title: Text(mandatory ? 'Update required' : 'Update available'),
+      title: Row(
+        children: <Widget>[
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: badgeBg, shape: BoxShape.circle),
+            child: Icon(Icons.system_update_rounded, color: accentFg, size: 20),
+          ),
+          SizedBox(width: tokens.spacing.sm),
+          Expanded(
+            child: Text(
+              mandatory ? 'Update required' : 'Update available',
+              style: tokens.typography.titleLarge.copyWith(
+                color: tokens.textPrimary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -865,43 +1059,69 @@ class AppUpdateDialog extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              mandatory
-                  ? 'A new version of Ateno is required to continue.'
-                  : 'A new version of Ateno is ready to install.',
+              'Ateno $newVersion',
+              style: tokens.typography.titleMedium.copyWith(
+                color: tokens.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             Wrap(
-              spacing: 8,
-              runSpacing: 4,
+              spacing: 6,
+              runSpacing: 2,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: <Widget>[
                 Text(
-                  manifest.displayVersion,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                  versionTrail,
+                  style: tokens.typography.bodyMedium.copyWith(
+                    color: tokens.textSecondary,
                   ),
                 ),
-                if (manifest.sizeBytes != null)
+                if (sizeLabel != null)
                   Text(
-                    '· ${_formatBytes(manifest.sizeBytes!)}',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                    '· $sizeLabel',
+                    style: tokens.typography.bodyMedium.copyWith(
+                      color: tokens.textMuted,
                     ),
                   ),
               ],
             ),
+            SizedBox(height: tokens.spacing.md),
+            Text(
+              "What's new",
+              style: tokens.typography.labelLarge.copyWith(
+                color: tokens.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            SizedBox(height: tokens.spacing.xs),
+            Container(
+              padding: EdgeInsets.all(tokens.spacing.sm),
+              decoration: BoxDecoration(
+                color: tokens.surfaceTonal,
+                borderRadius: BorderRadius.circular(tokens.radius.md),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Text(
+                whatsNewSummary,
+                style: tokens.typography.bodyMedium.copyWith(
+                  color: tokens.textSecondary,
+                  height: 1.45,
+                ),
+              ),
+            ),
             if (phase != AppUpdatePhase.prompt) ...<Widget>[
-              const SizedBox(height: 16),
-              ..._buildStatus(theme),
+              SizedBox(height: tokens.spacing.md),
+              ..._buildStatus(tokens),
             ],
           ],
         ),
       ),
-      actions: _buildActions(),
+      actions: _buildActions(tokens),
     );
   }
 
-  List<Widget> _buildStatus(ThemeData theme) {
+  List<Widget> _buildStatus(AtenoTokens tokens) {
     switch (updateState.phase) {
       case AppUpdatePhase.prompt:
         return const <Widget>[];
@@ -913,44 +1133,68 @@ class AppUpdateDialog extends StatelessWidget {
         return <Widget>[
           LinearProgressIndicator(value: progress),
           const SizedBox(height: 8),
-          Text(_downloadLabel(total)),
+          Text(
+            _downloadLabel(total),
+            style: tokens.typography.bodyMedium.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ];
       case AppUpdatePhase.verifying:
-        return const <Widget>[
-          LinearProgressIndicator(),
-          SizedBox(height: 8),
-          Text('Verifying SHA-256 checksum and APK signature…'),
+        return <Widget>[
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(
+            'Verifying SHA-256 checksum and APK signature…',
+            style: tokens.typography.bodyMedium.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ];
       case AppUpdatePhase.installing:
-        return const <Widget>[
-          LinearProgressIndicator(),
-          SizedBox(height: 8),
-          Text('Starting Android installer…'),
+        return <Widget>[
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(
+            'Starting Android installer…',
+            style: tokens.typography.bodyMedium.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ];
       case AppUpdatePhase.permissionRequired:
-        return const <Widget>[
+        return <Widget>[
           Text(
             'Android needs permission to install unknown apps from Ateno. '
             'Open settings, enable "Allow from this source", then return here.',
+            style: tokens.typography.bodyMedium.copyWith(
+              color: tokens.textSecondary,
+            ),
           ),
         ];
       case AppUpdatePhase.readyToInstall:
-        return const <Widget>[
+        return <Widget>[
           Text(
             'Confirm the Android installer prompt to finish updating Ateno.',
+            style: tokens.typography.bodyMedium.copyWith(
+              color: tokens.textSecondary,
+            ),
           ),
         ];
       case AppUpdatePhase.installCancelled:
-        return const <Widget>[
-          Text('Installation was canceled or did not complete.'),
+        return <Widget>[
+          Text(
+            'Installation was canceled or did not complete.',
+            style: tokens.typography.bodyMedium.copyWith(
+              color: tokens.textSecondary,
+            ),
+          ),
         ];
       case AppUpdatePhase.error:
         return <Widget>[
           Text(
             updateState.downloadError ?? 'Update failed. Please try again.',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.error,
-            ),
+            style: tokens.typography.bodyMedium.copyWith(color: tokens.danger),
           ),
         ];
     }
@@ -967,7 +1211,12 @@ class AppUpdateDialog extends StatelessWidget {
     return 'Downloading… ${_formatBytes(updateState.receivedBytes)}';
   }
 
-  List<Widget> _buildActions() {
+  List<Widget> _buildActions(AtenoTokens tokens) {
+    final ButtonStyle primaryBtnStyle = FilledButton.styleFrom(
+      backgroundColor: tokens.primary,
+      foregroundColor: tokens.onPrimary,
+    );
+
     switch (updateState.phase) {
       case AppUpdatePhase.prompt:
         return <Widget>[
@@ -977,6 +1226,7 @@ class AppUpdateDialog extends StatelessWidget {
               child: const Text('Later'),
             ),
           FilledButton(
+            style: primaryBtnStyle,
             onPressed: () => unawaited(controller.startUpdate()),
             child: const Text('Update'),
           ),
@@ -1014,6 +1264,7 @@ class AppUpdateDialog extends StatelessWidget {
             child: const Text('Open settings'),
           ),
           FilledButton(
+            style: primaryBtnStyle,
             onPressed: () => unawaited(controller.launchInstaller()),
             child: const Text('Try again'),
           ),
@@ -1027,6 +1278,7 @@ class AppUpdateDialog extends StatelessWidget {
               child: const Text('Later'),
             ),
           FilledButton(
+            style: primaryBtnStyle,
             onPressed: () => unawaited(controller.launchInstaller()),
             child: const Text('Install again'),
           ),
@@ -1038,7 +1290,11 @@ class AppUpdateDialog extends StatelessWidget {
               onPressed: () => unawaited(controller.dismissDialog()),
               child: const Text('Later'),
             ),
-          FilledButton(onPressed: controller.retry, child: const Text('Retry')),
+          FilledButton(
+            style: primaryBtnStyle,
+            onPressed: controller.retry,
+            child: const Text('Retry'),
+          ),
         ];
     }
   }

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_update/app_update_host.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../shared/theme/app_colors.dart';
 import '../../shared/theme/ateno_tokens.dart';
@@ -114,6 +115,9 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     }
     if (!widget.isPreview) {
       context.go('/home');
+      ref
+          .read(appUpdateControllerProvider.notifier)
+          .markStartupAnimationCompleted();
     }
   }
 

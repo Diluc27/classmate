@@ -533,6 +533,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
           content: Text(
             updateState.errorMessage ?? 'Could not check for updates.',
           ),
+          action: SnackBarAction(
+            label: 'Retry',
+            onPressed: () {
+              unawaited(_checkForUpdates());
+            },
+          ),
         ),
       );
     }
