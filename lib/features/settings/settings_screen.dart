@@ -916,12 +916,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
           _SettingTile(
             title: 'About',
-            subtitle: 'Ateno v1.0.0',
+            subtitle: 'Ateno v1.0.6-beta.1',
             trailing: const Icon(Icons.chevron_right),
             onTap: () => showAboutDialog(
               context: context,
               applicationName: 'Ateno',
-              applicationVersion: '1.0.0',
+              applicationVersion: '1.0.6-beta.1 (build 7)',
             ),
           ),
 
