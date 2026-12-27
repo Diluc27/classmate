@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/providers/theme_provider.dart';
+import 'core/app_update/app_update_host.dart';
 import 'core/providers/calendar_provider.dart';
 import 'shared/theme/app_colors.dart';
 import 'shared/theme/app_theme.dart';
@@ -92,6 +95,8 @@ class AtenoApp extends ConsumerStatefulWidget {
 
 class _AtenoAppState extends ConsumerState<AtenoApp>
     with WidgetsBindingObserver {
+  Timer? _cleanupTimer;
+
   @override
   void initState() {
     super.initState();
@@ -100,9 +105,13 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
     _branchRouteRefresh.value = 0;
     shellOverlayDepth.value = 0;
 
-    // Deferred cleanup of expired recurring notifications
+    // Start notification cleanup only after the splash intro has finished so
+    // platform/DB work never competes with the opening animation.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _cleanupExpiredNotifications();
+      if (!mounted) return;
+      _cleanupTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (mounted) _cleanupExpiredNotifications();
+      });
     });
   }
 
@@ -122,6 +131,7 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
 
   @override
   void dispose() {
+    _cleanupTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -177,6 +187,8 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
       darkTheme: AppTheme.build(mode: darkMode, settings: settings),
       themeMode: flutterThemeMode(themePreference),
       routerConfig: _router,
+      builder: (BuildContext context, Widget? child) =>
+          AppUpdateHost(child: child ?? const SizedBox.shrink()),
     );
   }
 }
@@ -436,8 +448,13 @@ class _RootShellState extends State<_RootShell>
                             icon: Icons.add_rounded,
                             label: 'Add Class',
                             onTap: () {
-                              final container = ProviderScope.containerOf(context, listen: false);
-                              final selectedDate = container.read(selectedDateProvider);
+                              final container = ProviderScope.containerOf(
+                                context,
+                                listen: false,
+                              );
+                              final selectedDate = container.read(
+                                selectedDateProvider,
+                              );
                               openAddClassSheet(
                                 context,
                                 topRadius: 20,
@@ -472,18 +489,36 @@ class _RootShellState extends State<_RootShell>
                   ),
                   child: SafeArea(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: List.generate(4, (index) {
-                          final isSelected = widget.navigationShell.currentIndex == index;
+                          final isSelected =
+                              widget.navigationShell.currentIndex == index;
                           final icons = [
                             [Icons.home_rounded, Icons.home_outlined],
-                            [Icons.calendar_month_rounded, Icons.calendar_month_outlined],
-                            [Icons.auto_stories_rounded, Icons.auto_stories_outlined],
-                            [Icons.assignment_rounded, Icons.assignment_outlined],
+                            [
+                              Icons.calendar_month_rounded,
+                              Icons.calendar_month_outlined,
+                            ],
+                            [
+                              Icons.auto_stories_rounded,
+                              Icons.auto_stories_outlined,
+                            ],
+                            [
+                              Icons.assignment_rounded,
+                              Icons.assignment_outlined,
+                            ],
                           ];
-                          final labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
+                          final labels = [
+                            'Home',
+                            'Calendar',
+                            'Subjects',
+                            'Planner',
+                          ];
                           return Expanded(
                             child: GestureDetector(
                               onTap: () => _goBranch(index),
@@ -491,12 +526,16 @@ class _RootShellState extends State<_RootShell>
                               child: AnimatedContainer(
                                 duration: const Duration(milliseconds: 200),
                                 curve: Curves.easeOutCubic,
-                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     AnimatedSwitcher(
-                                      duration: const Duration(milliseconds: 250),
+                                      duration: const Duration(
+                                        milliseconds: 250,
+                                      ),
                                       transitionBuilder: (child, animation) {
                                         return ScaleTransition(
                                           scale: animation,
@@ -507,8 +546,12 @@ class _RootShellState extends State<_RootShell>
                                         );
                                       },
                                       child: Icon(
-                                        isSelected ? icons[index][0] : icons[index][1],
-                                        key: ValueKey('nav_${index}_$isSelected'),
+                                        isSelected
+                                            ? icons[index][0]
+                                            : icons[index][1],
+                                        key: ValueKey(
+                                          'nav_${index}_$isSelected',
+                                        ),
                                         size: isSelected ? 26 : 24,
                                         color: isSelected
                                             ? AppColors.primary
@@ -517,10 +560,14 @@ class _RootShellState extends State<_RootShell>
                                     ),
                                     const SizedBox(height: 4),
                                     AnimatedDefaultTextStyle(
-                                      duration: const Duration(milliseconds: 200),
+                                      duration: const Duration(
+                                        milliseconds: 200,
+                                      ),
                                       style: TextStyle(
                                         fontSize: isSelected ? 11.5 : 11,
-                                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                                        fontWeight: isSelected
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
                                         color: isSelected
                                             ? AppColors.primary
                                             : AppColors.textMuted,
@@ -529,7 +576,9 @@ class _RootShellState extends State<_RootShell>
                                     ),
                                     const SizedBox(height: 3),
                                     AnimatedContainer(
-                                      duration: const Duration(milliseconds: 300),
+                                      duration: const Duration(
+                                        milliseconds: 300,
+                                      ),
                                       curve: Curves.easeOutCubic,
                                       width: isSelected ? 20 : 0,
                                       height: 3,

@@ -17,6 +17,10 @@ const String prefExactReminders = 'exact_reminders';
 const String prefBackgroundCatchUp = 'background_catch_up';
 const String prefShowTestReminderButton = 'show_test_reminder_button';
 const String prefOldWorkManagerCancelled = 'old_workmanager_cancelled';
+const String prefUpdateLaterVersionCode = 'update_later_version_code';
+const String prefStreakLastActiveDay = 'streak_last_active_day';
+const String prefStreakCurrent = 'streak_current';
+const String prefStreakLongest = 'streak_longest';
 
 // Default values
 const int defaultTargetPercent = 75;

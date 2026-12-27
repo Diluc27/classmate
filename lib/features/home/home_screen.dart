@@ -16,6 +16,7 @@ import 'widgets/today_class_card.dart';
 import 'widgets/attendance_pill.dart';
 import 'widgets/attendance_detail_screen.dart';
 import 'widgets/upcoming_deadline_chip.dart';
+import 'widgets/streak_badge.dart';
 
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
@@ -49,6 +50,7 @@ class HomeScreen extends ConsumerWidget {
           error: (_, _) => const Text('Hey, User'),
         ),
         actions: [
+          const StreakBadge(),
           Container(
             margin: const EdgeInsets.only(right: 8),
             decoration: BoxDecoration(

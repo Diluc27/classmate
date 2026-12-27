@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/providers/theme_provider.dart'
+    show MotionPreference, themeSettingsProvider;
+
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
 
@@ -24,17 +27,20 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   void initState() {
     super.initState();
 
+    final features =
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
+    final inAppMotion = ref.read(themeSettingsProvider).motion;
     final reducedMotion =
-        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures
-            .reduceMotion;
+        features.reduceMotion ||
+        features.disableAnimations ||
+        inAppMotion != MotionPreference.full;
 
     if (reducedMotion) {
       _pulseController = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 150),
       );
-      _glowAnim =
-          Tween<double>(begin: 0.0, end: 0.0).animate(_pulseController);
+      _glowAnim = Tween<double>(begin: 0.0, end: 0.0).animate(_pulseController);
       _mainController = AnimationController(
         vsync: this,
         duration: const Duration(milliseconds: 150),
@@ -51,10 +57,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       _textFadeAnim = Tween<double>(begin: 1.0, end: 1.0).animate(
         CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
       );
-      _textSlideAnim =
-          Tween<Offset>(begin: Offset.zero, end: Offset.zero).animate(
-        CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
-      );
+      _textSlideAnim = Tween<Offset>(begin: Offset.zero, end: Offset.zero)
+          .animate(
+            CurvedAnimation(parent: _mainController, curve: Curves.easeOut),
+          );
       _mainController.addStatusListener((status) {
         if (status == AnimationStatus.completed && mounted) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -62,7 +68,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
           });
         }
       });
-      _mainController.forward();
+      _startAfterFirstFrame();
       return;
     }
 
@@ -107,11 +113,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     );
     _textSlideAnim =
         Tween<Offset>(begin: const Offset(0, 0.5), end: Offset.zero).animate(
-      CurvedAnimation(
-        parent: _mainController,
-        curve: const Interval(0.2, 0.45, curve: Curves.easeOutCubic),
-      ),
-    );
+          CurvedAnimation(
+            parent: _mainController,
+            curve: const Interval(0.2, 0.45, curve: Curves.easeOutCubic),
+          ),
+        );
 
     // Crossfade-out (850-1200ms)
     _fadeOutAnim = Tween<double>(begin: 1.0, end: 0.0).animate(
@@ -129,7 +135,16 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       }
     });
 
-    _mainController.forward();
+    _startAfterFirstFrame();
+  }
+
+  /// Starts the intro only after the first frame is painted, so the very first
+  /// visible frame is the animation's initial state instead of a mid-flight one.
+  void _startAfterFirstFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _mainController.forward();
+    });
   }
 
   @override
@@ -176,7 +191,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                             shape: BoxShape.circle,
                             border: Border.all(
                               color: Colors.white.withValues(
-                                  alpha: 0.15 + 0.1 * _glowAnim.value),
+                                alpha: 0.15 + 0.1 * _glowAnim.value,
+                              ),
                               width: 2,
                             ),
                           ),
@@ -190,7 +206,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                             boxShadow: [
                               BoxShadow(
                                 color: Colors.white.withValues(
-                                    alpha: 0.1 * _glowAnim.value),
+                                  alpha: 0.1 * _glowAnim.value,
+                                ),
                                 blurRadius: 30,
                                 spreadRadius: 5,
                               ),
