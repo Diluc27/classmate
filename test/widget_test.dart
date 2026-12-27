@@ -7,6 +7,7 @@ import 'package:ateno/core/services/attendance_service.dart';
 import 'package:ateno/features/calendar/calendar_screen.dart';
 import 'package:ateno/features/home/widgets/today_class_card.dart';
 import 'package:ateno/features/subjects/widgets/subject_card.dart';
+import 'package:ateno/shared/widgets/speed_dial_fab.dart';
 import 'package:drift/drift.dart' hide isNull;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -58,63 +59,50 @@ void main() {
     expect(find.text("TODAY'S CLASSES"), findsOneWidget);
   });
 
-  testWidgets('FloatingActionButton navigates to timetable', (tester) async {
+  testWidgets(
+    'Shell exposes four labeled tabs with no + tab or floating add button',
+    (tester) async {
+      await pumpApp(tester);
+
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(find.byType(SpeedDialFAB), findsNothing);
+      expect(find.byType(SpeedDialAction), findsNothing);
+      expect(find.text('Add Class'), findsNothing);
+
+      const labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
+      for (int i = 0; i < labels.length; i++) {
+        final tabSemantics = find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              w.properties.label == '${labels[i]} tab' &&
+              w.properties.button == true &&
+              w.properties.selected == (i == 0),
+        );
+        expect(tabSemantics, findsOneWidget);
+        expect(find.text(labels[i]), findsOneWidget);
+      }
+
+      // Adding lives inside screens: Home AppBar has the in-screen Add Class action.
+      expect(find.byTooltip('Add Class'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Home in-screen Add Class action opens Add Class sheet', (
+    tester,
+  ) async {
     await pumpApp(tester);
 
-    expect(find.byType(FloatingActionButton), findsOneWidget);
-    expect(find.byIcon(Icons.add_rounded), findsOneWidget);
-
-    final fabRect = tester.getRect(find.byType(FloatingActionButton));
-    final screenWidth =
-        tester.view.physicalSize.width / tester.view.devicePixelRatio;
-    final screenHeight =
-        tester.view.physicalSize.height / tester.view.devicePixelRatio;
-
-    expect(fabRect.center.dx, closeTo(screenWidth / 2, 0.1));
-    expect(fabRect.center.dy, greaterThan(screenHeight * 0.7));
-  });
-
-  testWidgets('FAB tap opens menu with Add Class option', (tester) async {
-    await pumpApp(tester);
-
-    // Tap the FAB to open the add menu bottom sheet
-    await tester.ensureVisible(find.byType(FloatingActionButton));
-    await tester.pump();
-    await tester.tap(find.byType(FloatingActionButton));
+    await tester.tap(find.byTooltip('Add Class'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(tester.takeException(), isNull);
-
-    // Verify menu shows three options
-    expect(find.text('Add Class'), findsOneWidget);
-    expect(find.text('Add Subject'), findsOneWidget);
-    expect(find.text('Add Deadline'), findsOneWidget);
-  });
-
-  testWidgets('Add Class menu item opens Add Class sheet', (tester) async {
-    await pumpApp(tester);
-
-    // Tap FAB → menu
-    await tester.ensureVisible(find.byType(FloatingActionButton));
-    await tester.pump();
-    await tester.tap(find.byType(FloatingActionButton));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-
-    // Tap "Add Class" in the menu
-    await tester.tap(find.text('Add Class'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 500));
-
-    // Verify the Add Class sheet opened
     expect(find.text('Add Class'), findsNWidgets(2));
     expect(find.text('Subject'), findsOneWidget);
     expect(find.text('Day'), findsOneWidget);
     expect(find.text('Start Time'), findsOneWidget);
     expect(find.text('End Time'), findsOneWidget);
-
-    // Room should NOT be present
     expect(find.text('Room (optional)'), findsNothing);
   });
 

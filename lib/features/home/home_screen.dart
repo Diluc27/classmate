@@ -44,7 +44,13 @@ class HomeScreen extends ConsumerWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('Hey, $name'),
+                Flexible(
+                  child: Text(
+                    'Hey, $name',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 const SizedBox(width: 4),
                 const Text('👋', style: TextStyle(fontSize: 20)),
               ],
@@ -54,6 +60,11 @@ class HomeScreen extends ConsumerWidget {
           error: (_, _) => const Text('Hey, User'),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.add_rounded, size: 24),
+            tooltip: 'Add Class',
+            onPressed: () => openAddClassSheet(context, selectedDate: today),
+          ),
           const StreakBadge(),
           Container(
             margin: const EdgeInsets.only(right: 8),
@@ -63,6 +74,7 @@ class HomeScreen extends ConsumerWidget {
             ),
             child: IconButton(
               icon: const Icon(Icons.settings_outlined, size: 22),
+              tooltip: 'Settings',
               onPressed: () => openSettings(context),
             ),
           ),

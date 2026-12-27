@@ -8,11 +8,14 @@ or third-party update SDK, and also supports a custom `manifest.json` /
 ## Release Channel & Version Policy
 
 1. **Prerelease Channel (Default ON):**
-   - Current CI/master builds (such as `v1.0.0-master.ae1ba64`) are published
-     as GitHub `prerelease: true` releases.
+   - Current prerelease builds (such as `v1.0.7-beta.1.<7sha>`) are published
+     as GitHub `prerelease: true` releases alongside the APK, `.sha256`, and
+     `manifest.json` assets. Draft releases are always ignored.
    - `Settings -> App -> Include prereleases` defaults to `true` so in-app
-     update checks discover master prereleases out of the box; toggling it off
-     restricts checks to non-prerelease releases. Draft releases are always ignored.
+     update checks discover prereleases out of the box; toggling it off
+     restricts checks to non-prerelease releases and clears any stale
+     prerelease candidate from Settings. Checks made in a channel that is
+     toggled mid-flight are discarded.
 2. **Release Parsing:**
    - Selects `ateno-*.apk` first (or any `.apk` asset), reads asset `size` and
      GitHub's `digest` (`sha256:...`), and optionally hydrates an attached

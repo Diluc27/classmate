@@ -129,19 +129,11 @@ void main() {
       expect(find.text('AMOLED black'), findsOneWidget);
       expect(find.text('Reduced'), findsOneWidget);
 
-      // Pop back to RootShell (Home) and confirm FAB + BottomNav + Home updated.
+      // Pop back to RootShell (Home) and confirm no FAB + BottomNav updated.
       await tester.pageBack();
       await tester.pumpAndSettle();
-      final fab = tester.widget<FloatingActionButton>(
-        find.byType(FloatingActionButton),
-      );
-      expect(
-        Theme.of(
-          tester.element(find.byType(FloatingActionButton)),
-        ).floatingActionButtonTheme.backgroundColor,
-        AtenoAccentPalette.emerald.primary,
-      );
-      expect(fab.onPressed, isNotNull);
+      expect(find.byType(FloatingActionButton), findsNothing);
+      expect(find.byTooltip('Add Class'), findsOneWidget);
 
       final shellScaffold = tester
           .widgetList<Scaffold>(find.byType(Scaffold))
@@ -175,9 +167,7 @@ void main() {
       await tester.pumpWidget(const ProviderScope(child: AtenoApp()));
       await _pumpPastSplash(tester);
 
-      final restartedContext = tester.element(
-        find.byType(FloatingActionButton),
-      );
+      final restartedContext = tester.element(find.byTooltip('Add Class'));
       final restoredTokens = AtenoTokens.of(restartedContext);
       expect(restoredTokens.mode, AppColorMode.amoled);
       expect(restoredTokens.primary, AtenoAccentPalette.emerald.primary);

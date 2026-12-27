@@ -26,6 +26,7 @@ class SubjectsScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
+            tooltip: 'Add Subject',
             onPressed: () => pushPage(
               context,
               const AddEditSubjectScreen(mode: constants.FormMode.add),

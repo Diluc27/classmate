@@ -6,11 +6,9 @@ import 'package:go_router/go_router.dart';
 
 import 'core/app_update/app_update_host.dart';
 import 'core/providers/theme_provider.dart';
-import 'core/providers/calendar_provider.dart';
 import 'shared/theme/app_colors.dart';
 import 'shared/theme/app_theme.dart';
 import 'shared/theme/ateno_tokens.dart';
-import 'shared/widgets/speed_dial_fab.dart';
 import 'core/utils/constants.dart';
 import 'core/utils/navigation.dart';
 import 'core/services/notification_service.dart';
@@ -445,11 +443,6 @@ class _RootShellState extends State<_RootShell>
         return ValueListenableBuilder<int>(
           valueListenable: _branchRouteRefresh,
           builder: (context, _, _) {
-            final branchCanPop = _currentBranchNavigator?.canPop() ?? false;
-            final branchDepth =
-                _branchRouteDepths[widget.navigationShell.currentIndex];
-            final showShellFab =
-                overlayDepth == 0 && !branchCanPop && branchDepth <= 1;
             const icons = [
               [Icons.home_rounded, Icons.home_outlined],
               [Icons.calendar_month_rounded, Icons.calendar_month_outlined],
@@ -457,81 +450,92 @@ class _RootShellState extends State<_RootShell>
               [Icons.assignment_rounded, Icons.assignment_outlined],
             ];
             const labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
+            final fadeDuration = tokens.motion.resolveDuration(
+              context,
+              const Duration(milliseconds: 200),
+            );
+            final indicatorDuration = tokens.motion.resolveDuration(
+              context,
+              const Duration(milliseconds: 250),
+            );
 
             Widget buildTab(int index) {
               final isSelected = widget.navigationShell.currentIndex == index;
               return Expanded(
-                child: GestureDetector(
-                  onTap: () => _goBranch(index),
-                  behavior: HitTestBehavior.opaque,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        SizedBox(
-                          width: 28,
-                          height: 28,
-                          child: Center(
-                            child: AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 250),
-                              transitionBuilder: (child, animation) {
-                                return ScaleTransition(
-                                  scale: animation,
-                                  child: FadeTransition(
-                                    opacity: animation,
-                                    child: child,
-                                  ),
-                                );
-                              },
-                              child: Icon(
-                                isSelected ? icons[index][0] : icons[index][1],
-                                key: ValueKey('nav_${index}_$isSelected'),
-                                size: isSelected ? 26 : 24,
+                child: Semantics(
+                  button: true,
+                  selected: isSelected,
+                  label: '${labels[index]} tab',
+                  excludeSemantics: true,
+                  child: InkResponse(
+                    onTap: () => _goBranch(index),
+                    radius: 32,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AnimatedContainer(
+                              duration: indicatorDuration,
+                              curve: Curves.easeOutCubic,
+                              width: 46,
+                              height: 28,
+                              decoration: BoxDecoration(
                                 color: isSelected
-                                    ? tokens.primary
-                                    : tokens.textMuted,
+                                    ? tokens.primary.withValues(alpha: 0.14)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Center(
+                                child: AnimatedSwitcher(
+                                  duration: fadeDuration,
+                                  transitionBuilder: (child, animation) {
+                                    return FadeTransition(
+                                      opacity: animation,
+                                      child: child,
+                                    );
+                                  },
+                                  child: Icon(
+                                    isSelected
+                                        ? icons[index][0]
+                                        : icons[index][1],
+                                    key: ValueKey('nav_${index}_$isSelected'),
+                                    size: 21,
+                                    color: isSelected
+                                        ? tokens.primary
+                                        : tokens.textMuted,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 200),
-                            style: TextStyle(
-                              fontSize: isSelected ? 11.5 : 11,
-                              fontWeight: isSelected
-                                  ? FontWeight.w600
-                                  : FontWeight.w500,
-                              color: isSelected
-                                  ? tokens.primary
-                                  : tokens.textMuted,
+                            const SizedBox(height: 3),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: AnimatedDefaultTextStyle(
+                                duration: fadeDuration,
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 11,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: isSelected
+                                      ? tokens.primary
+                                      : tokens.textMuted,
+                                ),
+                                child: Text(
+                                  labels[index],
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
                             ),
-                            child: Text(
-                              labels[index],
-                              maxLines: 1,
-                              softWrap: false,
-                            ),
-                          ),
+                          ],
                         ),
-                        const SizedBox(height: 3),
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 300),
-                          curve: Curves.easeOutCubic,
-                          width: isSelected ? 20 : 0,
-                          height: 3,
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? tokens.primary
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -549,66 +553,30 @@ class _RootShellState extends State<_RootShell>
                   opacity: _tabFadeAnimation,
                   child: widget.navigationShell,
                 ),
-                floatingActionButton: showShellFab
-                    ? SpeedDialFAB(
-                        actions: [
-                          SpeedDialAction(
-                            icon: Icons.add_rounded,
-                            label: 'Add Class',
-                            onTap: () {
-                              final container = ProviderScope.containerOf(
-                                context,
-                                listen: false,
-                              );
-                              final selectedDate = container.read(
-                                selectedDateProvider,
-                              );
-                              openAddClassSheet(
-                                context,
-                                topRadius: 20,
-                                selectedDate: selectedDate,
-                              );
-                            },
-                          ),
-                          SpeedDialAction(
-                            icon: Icons.book_outlined,
-                            label: 'Add Subject',
-                            onTap: () => context.push('/subjects/add'),
-                          ),
-                          SpeedDialAction(
-                            icon: Icons.event_note_outlined,
-                            label: 'Add Deadline',
-                            onTap: () => context.push('/planner/add'),
-                          ),
-                        ],
-                      )
-                    : null,
-                floatingActionButtonLocation:
-                    FloatingActionButtonLocation.centerDocked,
                 bottomNavigationBar: Container(
                   decoration: BoxDecoration(
                     color: tokens.surfaceCard,
                     border: Border(
-                      top: BorderSide(
-                        color: tokens.border.withValues(alpha: 0.3),
-                        width: 0.5,
-                      ),
+                      top: BorderSide(color: tokens.borderSubtle, width: 1),
                     ),
                   ),
                   child: SafeArea(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        children: [
-                          buildTab(0),
-                          buildTab(1),
-                          const SizedBox(width: 68),
-                          buildTab(2),
-                          buildTab(3),
-                        ],
+                    top: false,
+                    child: Material(
+                      color: Colors.transparent,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          children: [
+                            buildTab(0),
+                            buildTab(1),
+                            buildTab(2),
+                            buildTab(3),
+                          ],
+                        ),
                       ),
                     ),
                   ),

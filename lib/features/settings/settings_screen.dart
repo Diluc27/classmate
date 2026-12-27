@@ -19,7 +19,6 @@ import '../../core/services/reminder_guardian.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/utils/navigation.dart';
 import '../../features/debug/design_gallery_screen.dart';
-import '../../shared/theme/app_colors.dart';
 import '../../shared/theme/ateno_tokens.dart';
 import '../../core/utils/constants.dart';
 import '../../core/providers/database_provider.dart';
@@ -517,15 +516,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     if (result != null && result.decision == AppUpdateDecision.none) {
-      final latest = updateState.latestCheckedManifest?.displayVersion;
       messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            latest != null
-                ? 'You are on the latest version (checked: $latest).'
-                : 'You are on the latest version.',
-          ),
-        ),
+        const SnackBar(content: Text('You are on the latest version.')),
       );
     } else if (updateState.status == AppUpdateCheckStatus.error) {
       messenger.showSnackBar(
@@ -866,71 +858,73 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        padding: const EdgeInsets.only(bottom: 24),
+  Widget _buildSection(String name, List<Widget> rows) {
+    final tokens = AtenoTokens.of(context);
+    final children = <Widget>[];
+    for (var i = 0; i < rows.length; i++) {
+      if (i > 0) {
+        children.add(
+          Divider(
+            height: 1,
+            thickness: 1,
+            indent: 52,
+            endIndent: 12,
+            color: tokens.borderSubtle,
+          ),
+        );
+      }
+      children.add(rows[i]);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Semester section
-          _SectionHeader(title: 'Semester'),
-          _SettingTile(
-            title: 'Start Date',
-            subtitle: _semesterStart != null
-                ? '${_semesterStart!.day}/${_semesterStart!.month}/${_semesterStart!.year}'
-                : 'Not set',
-            onTap: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: _semesterStart ?? DateTime.now(),
-                firstDate: DateTime(2024),
-                lastDate: DateTime(2030),
-              );
-              if (!context.mounted) return;
-              if (picked != null) {
-                setState(() => _semesterStart = picked);
-                _saveSemesterDates();
-              }
-            },
-          ),
-          _SettingTile(
-            title: 'End Date',
-            subtitle: _semesterEnd != null
-                ? '${_semesterEnd!.day}/${_semesterEnd!.month}/${_semesterEnd!.year}'
-                : 'Not set',
-            onTap: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate:
-                    _semesterEnd ??
-                    DateTime.now().add(const Duration(days: 180)),
-                firstDate: DateTime(2024),
-                lastDate: DateTime(2030),
-              );
-              if (!context.mounted) return;
-              if (picked != null) {
-                if (_semesterStart != null &&
-                    picked.isBefore(_semesterStart!)) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('End date must be after start date'),
-                    ),
-                  );
-                  return;
-                }
-                setState(() => _semesterEnd = picked);
-                _saveSemesterDates();
-              }
-            },
-          ),
-
-          const Divider(),
-
-          // Attendance section
-          _SectionHeader(title: 'Attendance'),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(
+              name.toUpperCase(),
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: tokens.textMuted,
+                letterSpacing: 1.1,
+              ),
+            ),
+          ),
+          Material(
+            key: ValueKey('settings_section_$name'),
+            color: tokens.surfaceCard,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(tokens.radius.md),
+              side: BorderSide(color: tokens.borderSubtle),
+            ),
+            child: Column(children: children),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTargetSlider() {
+    final tokens = AtenoTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(
+              Icons.track_changes_outlined,
+              size: 20,
+              color: tokens.textMuted,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -941,17 +935,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
                       'Default Target %',
                       style: TextStyle(
                         fontFamily: 'Inter',
-                        fontSize: 14,
-                        color: AppColors.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: tokens.textPrimary,
                       ),
                     ),
                     Text(
                       '${_defaultTarget.round()}%',
                       style: TextStyle(
                         fontFamily: 'Inter',
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                        color: tokens.primary,
                       ),
                     ),
                   ],
@@ -967,367 +962,397 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
 
-          const Divider(),
-
-          // Lecture Schedule section
-          _SectionHeader(title: 'Lecture Schedule'),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextFormField(
-                  initialValue: _collegeName,
-                  decoration: const InputDecoration(
-                    labelText: 'College Name',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
-                  onChanged: (v) => setState(() => _collegeName = v),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Text(
-                      'Duration (min): ',
-                      style: TextStyle(fontSize: 14),
-                    ),
-                    SizedBox(
-                      width: 80,
-                      child: TextFormField(
-                        initialValue: _lectureDuration.toString(),
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                        onChanged: (v) => setState(() {
-                          _lectureDuration = int.tryParse(v) ?? 50;
-                        }),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                _SettingTile(
-                  title: 'First Lecture Start',
-                  subtitle: _firstLectureStart.format(context),
-                  onTap: () async {
-                    final picked = await showTimePicker(
-                      context: context,
-                      initialTime: _firstLectureStart,
-                    );
-                    if (picked != null) {
-                      setState(() => _firstLectureStart = picked);
-                    }
-                  },
-                ),
-                _SettingTile(
-                  title: 'Break Start',
-                  subtitle: _breakStart?.format(context) ?? '—',
-                  onTap: () async {
-                    final picked = await showTimePicker(
-                      context: context,
-                      initialTime:
-                          _breakStart ?? const TimeOfDay(hour: 12, minute: 0),
-                    );
-                    if (picked != null) setState(() => _breakStart = picked);
-                  },
-                ),
-                _SettingTile(
-                  title: 'Break End',
-                  subtitle: _breakEnd?.format(context) ?? '—',
-                  onTap: () async {
-                    final picked = await showTimePicker(
-                      context: context,
-                      initialTime:
-                          _breakEnd ?? const TimeOfDay(hour: 13, minute: 0),
-                    );
-                    if (picked != null) setState(() => _breakEnd = picked);
-                  },
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: _saveLectureConfig,
-                    icon: const Icon(Icons.save),
-                    label: const Text('Save Lecture Schedule'),
-                  ),
-                ),
-              ],
+  Widget _buildLectureFields() {
+    final tokens = AtenoTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextFormField(
+            initialValue: _collegeName,
+            decoration: const InputDecoration(
+              labelText: 'College Name',
+              prefixIcon: Icon(Icons.school_outlined, size: 20),
+              border: OutlineInputBorder(),
+              isDense: true,
             ),
+            onChanged: (v) => setState(() => _collegeName = v),
           ),
-
-          const Divider(),
-
-          // App section
-          _SectionHeader(title: 'App'),
-          _SettingTile(
-            title: 'Theme',
-            subtitle: themeModeLabel(ref.watch(themeModeProvider)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _selectThemeMode,
-          ),
-          _SettingTile(
-            title: 'Motion',
-            subtitle: motionPreferenceLabel(
-              ref.watch(themeSettingsProvider).motion,
+          const SizedBox(height: 12),
+          TextFormField(
+            initialValue: _lectureDuration.toString(),
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Duration (min)',
+              prefixIcon: Icon(Icons.timer_outlined, size: 20),
+              border: OutlineInputBorder(),
+              isDense: true,
             ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _selectMotionPreference,
+            onChanged: (v) => setState(() {
+              _lectureDuration = int.tryParse(v) ?? 50;
+            }),
           ),
-          if (kDebugMode)
-            _SettingTile(
-              title: 'Design Gallery (Debug)',
-              subtitle: 'Preview components in Light, Dark, and AMOLED',
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => pushPage(context, const DesignGalleryScreen()),
-            ),
+          const SizedBox(height: 4),
           _SettingTile(
-            title: 'Import Data',
-            subtitle: 'Paste exported JSON from clipboard',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _importData,
-          ),
-          _SettingTile(
-            title: 'Export Data',
-            subtitle: 'Export all data as JSON',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _exportData,
-          ),
-          _SettingTile(
-            title: 'Check for updates',
-            subtitle: _buildUpdateSubtitle(
-              ref.watch(appUpdateControllerProvider),
-            ),
-            trailing:
-                ref.watch(appUpdateControllerProvider).status ==
-                    AppUpdateCheckStatus.checking
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.chevron_right),
-            onTap: _checkForUpdates,
-          ),
-          _SettingTile(
-            title: 'Include prereleases',
-            subtitle: 'Check master prerelease builds on GitHub',
-            trailing: Switch(
-              value: ref.watch(appUpdateControllerProvider).includePrereleases,
-              onChanged: (v) => ref
-                  .read(appUpdateControllerProvider.notifier)
-                  .setIncludePrereleases(v),
-            ),
-            onTap: () {
-              final current = ref
-                  .read(appUpdateControllerProvider)
-                  .includePrereleases;
-              ref
-                  .read(appUpdateControllerProvider.notifier)
-                  .setIncludePrereleases(!current);
-            },
-          ),
-          _SettingTile(
-            title: 'About',
-            subtitle:
-                'Ateno ${_formatInstalledVersion(ref.watch(appUpdateControllerProvider).installed)}',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              final installed = ref.read(appUpdateControllerProvider).installed;
-              final ver = installed?.versionName ?? '1.0.0';
-              final code = installed?.versionCode ?? 1;
-              showAboutDialog(
+            icon: Icons.play_circle_outline_rounded,
+            title: 'First Lecture Start',
+            subtitle: _firstLectureStart.format(context),
+            trailing: Icon(Icons.chevron_right, color: tokens.textMuted),
+            onTap: () async {
+              final picked = await showTimePicker(
                 context: context,
-                applicationName: 'Ateno',
-                applicationVersion: '$ver (build $code)',
+                initialTime: _firstLectureStart,
               );
+              if (picked != null) {
+                setState(() => _firstLectureStart = picked);
+              }
             },
           ),
-
-          const Divider(),
-
-          // Notification section
-          _SectionHeader(title: 'Notifications & Reminders'),
           _SettingTile(
-            title: 'Notification Status',
-            subtitle: _notificationGranted == null
-                ? 'Checking...'
-                : _notificationGranted!
-                ? 'Notifications enabled'
-                : 'Notifications disabled — tap to enable',
-            trailing: Icon(
-              _notificationGranted == true
-                  ? Icons.notifications_active
-                  : Icons.notifications_off,
-              color: _notificationGranted == true
-                  ? AppColors.success
-                  : AppColors.danger,
-            ),
-            onTap: _notificationGranted == false
-                ? _requestNotificationPermission
-                : () {},
+            icon: Icons.free_breakfast_outlined,
+            title: 'Break Start',
+            subtitle: _breakStart?.format(context) ?? '—',
+            trailing: Icon(Icons.chevron_right, color: tokens.textMuted),
+            onTap: () async {
+              final picked = await showTimePicker(
+                context: context,
+                initialTime:
+                    _breakStart ?? const TimeOfDay(hour: 12, minute: 0),
+              );
+              if (picked != null) setState(() => _breakStart = picked);
+            },
           ),
           _SettingTile(
-            title: 'Reminder Default',
-            subtitle: 'New deadlines default to 9:00 AM on weekdays',
-            trailing: const Icon(Icons.access_time),
-            onTap: () {},
+            icon: Icons.free_breakfast_outlined,
+            title: 'Break End',
+            subtitle: _breakEnd?.format(context) ?? '—',
+            trailing: Icon(Icons.chevron_right, color: tokens.textMuted),
+            onTap: () async {
+              final picked = await showTimePicker(
+                context: context,
+                initialTime: _breakEnd ?? const TimeOfDay(hour: 13, minute: 0),
+              );
+              if (picked != null) setState(() => _breakEnd = picked);
+            },
           ),
-          _SettingTile(
-            title: 'Exact reminders',
-            subtitle:
-                'On means it rings at the exact minute but needs a system permission; off means it may arrive a few minutes late.',
-            trailing: Switch(
-              value: _exactReminders,
-              onChanged: _onExactRemindersChanged,
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: _saveLectureConfig,
+              icon: const Icon(Icons.save_outlined, size: 18),
+              label: const Text('Save Lecture Schedule'),
             ),
-            onTap: () => _onExactRemindersChanged(!_exactReminders),
-          ),
-          _SettingTile(
-            title: 'Background catch-up',
-            subtitle:
-                'Re-checks reminders about every 15 minutes so they survive reboots and background kills',
-            trailing: Switch(
-              value: _backgroundCatchUp,
-              onChanged: _onBackgroundCatchUpChanged,
-            ),
-            onTap: () => _onBackgroundCatchUpChanged(!_backgroundCatchUp),
-          ),
-          if (!_exactReminders && !_backgroundCatchUp)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    size: 18,
-                    color: AppColors.warning,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Reminders may arrive late or be missed after a restart.',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 13,
-                        color: AppColors.warning,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          _SettingTile(
-            title: 'Show test reminder button',
-            subtitle: 'Display the 1-minute test reminder button below',
-            trailing: Switch(
-              value: _showTestReminderButton,
-              onChanged: _onShowTestReminderButtonChanged,
-            ),
-            onTap: () =>
-                _onShowTestReminderButtonChanged(!_showTestReminderButton),
-          ),
-          const SizedBox(height: 8),
-          Center(
-            child: SizedBox(
-              width: 240,
-              child: OutlinedButton.icon(
-                onPressed: _sendTestNotification,
-                icon: const Icon(Icons.notifications_outlined, size: 18),
-                label: const Text('Send Test Notification'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Center(
-            child: SizedBox(
-              width: 240,
-              child: OutlinedButton.icon(
-                onPressed: _checkExactAlarmStatus,
-                icon: const Icon(Icons.alarm_outlined, size: 18),
-                label: const Text('Check Exact Alarm Status'),
-              ),
-            ),
-          ),
-          if (_showTestReminderButton) ...[
-            const SizedBox(height: 8),
-            Center(
-              child: SizedBox(
-                width: 240,
-                child: OutlinedButton.icon(
-                  onPressed: _sendTestReminder,
-                  icon: const Icon(Icons.timer_outlined, size: 18),
-                  label: const Text('Send Test Reminder (1 min)'),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
-          Center(
-            child: SizedBox(
-              width: 240,
-              child: OutlinedButton.icon(
-                onPressed: _runGuardianCheck,
-                icon: const Icon(Icons.shield_outlined, size: 18),
-                label: const Text('Run Guardian Check Now'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 4),
-
-          const Divider(),
-
-          // Danger zone
-          _SectionHeader(title: 'Data'),
-          _SettingTile(
-            title: 'Clear All Data',
-            subtitle:
-                'Delete all subjects, deadlines, sessions, and reset settings',
-            trailing: const Icon(Icons.delete_outline, color: Colors.redAccent),
-            onTap: _clearAllData,
           ),
         ],
       ),
     );
   }
-}
 
-class _SectionHeader extends StatelessWidget {
-  final String title;
-
-  const _SectionHeader({required this.title});
+  Widget _buildReminderActions() {
+    final labelStyle = TextStyle(
+      fontFamily: 'Inter',
+      fontSize: 13.5,
+      fontWeight: FontWeight.w500,
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _sendTestNotification,
+            icon: const Icon(Icons.notifications_outlined, size: 18),
+            label: Text('Send Test Notification', style: labelStyle),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _checkExactAlarmStatus,
+            icon: const Icon(Icons.alarm_outlined, size: 18),
+            label: Text('Check Exact Alarm Status', style: labelStyle),
+          ),
+          if (_showTestReminderButton) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _sendTestReminder,
+              icon: const Icon(Icons.timer_outlined, size: 18),
+              label: Text('Send Test Reminder (1 min)', style: labelStyle),
+            ),
+          ],
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _runGuardianCheck,
+            icon: const Icon(Icons.shield_outlined, size: 18),
+            label: Text('Run Guardian Check Now', style: labelStyle),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = AtenoTokens.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 28, 16, 10),
-      child: Row(
+    final updateState = ref.watch(appUpdateControllerProvider);
+    final chevron = Icon(Icons.chevron_right, color: tokens.textMuted);
+    final warningColor = tokens.warning;
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
-          Container(
-            width: 4,
-            height: 14,
-            decoration: BoxDecoration(
-              color: tokens.primary,
-              borderRadius: BorderRadius.circular(2),
+          _buildSection('Semester', [
+            _SettingTile(
+              icon: Icons.event_available_outlined,
+              title: 'Start Date',
+              subtitle: _semesterStart != null
+                  ? '${_semesterStart!.day}/${_semesterStart!.month}/${_semesterStart!.year}'
+                  : 'Not set',
+              trailing: chevron,
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: _semesterStart ?? DateTime.now(),
+                  firstDate: DateTime(2024),
+                  lastDate: DateTime(2030),
+                );
+                if (!context.mounted) return;
+                if (picked != null) {
+                  setState(() => _semesterStart = picked);
+                  _saveSemesterDates();
+                }
+              },
             ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            title.toUpperCase(),
-            style: TextStyle(
-              fontFamily: 'Inter',
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: tokens.textMuted,
-              letterSpacing: 1.2,
+            _SettingTile(
+              icon: Icons.event_outlined,
+              title: 'End Date',
+              subtitle: _semesterEnd != null
+                  ? '${_semesterEnd!.day}/${_semesterEnd!.month}/${_semesterEnd!.year}'
+                  : 'Not set',
+              trailing: chevron,
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate:
+                      _semesterEnd ??
+                      DateTime.now().add(const Duration(days: 180)),
+                  firstDate: DateTime(2024),
+                  lastDate: DateTime(2030),
+                );
+                if (!context.mounted) return;
+                if (picked != null) {
+                  if (_semesterStart != null &&
+                      picked.isBefore(_semesterStart!)) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('End date must be after start date'),
+                      ),
+                    );
+                    return;
+                  }
+                  setState(() => _semesterEnd = picked);
+                  _saveSemesterDates();
+                }
+              },
             ),
-          ),
+          ]),
+          _buildSection('Attendance', [_buildTargetSlider()]),
+          _buildSection('Lecture Schedule', [_buildLectureFields()]),
+          _buildSection('App', [
+            _SettingTile(
+              icon: Icons.palette_outlined,
+              title: 'Theme',
+              subtitle: themeModeLabel(ref.watch(themeModeProvider)),
+              trailing: chevron,
+              onTap: _selectThemeMode,
+            ),
+            _SettingTile(
+              icon: Icons.animation_outlined,
+              title: 'Motion',
+              subtitle: motionPreferenceLabel(
+                ref.watch(themeSettingsProvider).motion,
+              ),
+              trailing: chevron,
+              onTap: _selectMotionPreference,
+            ),
+            if (kDebugMode)
+              _SettingTile(
+                icon: Icons.design_services_outlined,
+                title: 'Design Gallery (Debug)',
+                subtitle: 'Preview components in Light, Dark, and AMOLED',
+                trailing: chevron,
+                onTap: () => pushPage(context, const DesignGalleryScreen()),
+              ),
+            _SettingTile(
+              icon: Icons.download_outlined,
+              title: 'Import Data',
+              subtitle: 'Paste exported JSON from clipboard',
+              trailing: chevron,
+              onTap: _importData,
+            ),
+            _SettingTile(
+              icon: Icons.upload_outlined,
+              title: 'Export Data',
+              subtitle: 'Export all data as JSON',
+              trailing: chevron,
+              onTap: _exportData,
+            ),
+            _SettingTile(
+              icon: Icons.system_update_alt_rounded,
+              title: 'Check for updates',
+              subtitle: _buildUpdateSubtitle(updateState),
+              trailing: updateState.status == AppUpdateCheckStatus.checking
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : chevron,
+              onTap: _checkForUpdates,
+            ),
+            _SettingTile(
+              icon: Icons.new_releases_outlined,
+              title: 'Include prereleases',
+              subtitle: 'Include beta and prerelease builds from GitHub Releases',
+              trailing: Switch(
+                value: updateState.includePrereleases,
+                onChanged: (v) => ref
+                    .read(appUpdateControllerProvider.notifier)
+                    .setIncludePrereleases(v),
+              ),
+              onTap: () {
+                final current = ref
+                    .read(appUpdateControllerProvider)
+                    .includePrereleases;
+                ref
+                    .read(appUpdateControllerProvider.notifier)
+                    .setIncludePrereleases(!current);
+              },
+            ),
+            _SettingTile(
+              icon: Icons.info_outline_rounded,
+              title: 'About',
+              subtitle:
+                  'Ateno ${_formatInstalledVersion(updateState.installed)}',
+              trailing: chevron,
+              onTap: () {
+                final installed = ref.read(appUpdateControllerProvider).installed;
+                final ver = installed?.versionName ?? '1.0.0';
+                final code = installed?.versionCode ?? 1;
+                showAboutDialog(
+                  context: context,
+                  applicationName: 'Ateno',
+                  applicationVersion: '$ver (build $code)',
+                );
+              },
+            ),
+          ]),
+          _buildSection('Notifications & Reminders', [
+            _SettingTile(
+              icon: Icons.notifications_outlined,
+              title: 'Notification Status',
+              subtitle: _notificationGranted == null
+                  ? 'Checking...'
+                  : _notificationGranted!
+                  ? 'Notifications enabled'
+                  : 'Notifications disabled — tap to enable',
+              trailing: Icon(
+                _notificationGranted == true
+                    ? Icons.notifications_active
+                    : Icons.notifications_off,
+                color: _notificationGranted == true
+                    ? tokens.success
+                    : tokens.danger,
+              ),
+              onTap: _notificationGranted == false
+                  ? _requestNotificationPermission
+                  : () {},
+            ),
+            _SettingTile(
+              icon: Icons.schedule_send_outlined,
+              title: 'Reminder Default',
+              subtitle: 'New deadlines default to 9:00 AM on weekdays',
+              trailing: Icon(Icons.access_time, color: tokens.textMuted),
+              onTap: () {},
+            ),
+            _SettingTile(
+              icon: Icons.alarm_on_outlined,
+              title: 'Exact reminders',
+              subtitle:
+                  'On means it rings at the exact minute but needs a system permission; off means it may arrive a few minutes late.',
+              trailing: Switch(
+                value: _exactReminders,
+                onChanged: _onExactRemindersChanged,
+              ),
+              onTap: () => _onExactRemindersChanged(!_exactReminders),
+            ),
+            _SettingTile(
+              icon: Icons.sync_outlined,
+              title: 'Background catch-up',
+              subtitle:
+                  'Re-checks reminders about every 15 minutes so they survive reboots and background kills',
+              trailing: Switch(
+                value: _backgroundCatchUp,
+                onChanged: _onBackgroundCatchUpChanged,
+              ),
+              onTap: () => _onBackgroundCatchUpChanged(!_backgroundCatchUp),
+            ),
+            if (!_exactReminders && !_backgroundCatchUp)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.warning_amber_rounded,
+                      size: 18,
+                      color: warningColor,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Reminders may arrive late or be missed after a restart.',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 13,
+                          color: warningColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            _SettingTile(
+              icon: Icons.science_outlined,
+              title: 'Show test reminder button',
+              subtitle: 'Display the 1-minute test reminder button below',
+              trailing: Switch(
+                value: _showTestReminderButton,
+                onChanged: _onShowTestReminderButtonChanged,
+              ),
+              onTap: () =>
+                  _onShowTestReminderButtonChanged(!_showTestReminderButton),
+            ),
+            _buildReminderActions(),
+          ]),
+          _buildSection('Data', [
+            _SettingTile(
+              icon: Icons.delete_outline_rounded,
+              iconColor: tokens.danger,
+              title: 'Clear All Data',
+              subtitle:
+                  'Delete all subjects, deadlines, sessions, and reset settings',
+              trailing: chevron,
+              onTap: _clearAllData,
+            ),
+          ]),
         ],
       ),
     );
@@ -1335,14 +1360,18 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _SettingTile extends StatelessWidget {
+  final IconData icon;
+  final Color? iconColor;
   final String title;
   final String subtitle;
   final Widget? trailing;
   final VoidCallback onTap;
 
   const _SettingTile({
+    required this.icon,
     required this.title,
     required this.subtitle,
+    this.iconColor,
     this.trailing,
     required this.onTap,
   });
@@ -1351,7 +1380,9 @@ class _SettingTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = AtenoTokens.of(context);
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      minVerticalPadding: 10,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      leading: Icon(icon, size: 20, color: iconColor ?? tokens.textMuted),
       title: Text(
         title,
         style: TextStyle(
@@ -1367,8 +1398,9 @@ class _SettingTile extends StatelessWidget {
           subtitle,
           style: TextStyle(
             fontFamily: 'Inter',
-            fontSize: 13,
+            fontSize: 12.5,
             color: tokens.textMuted,
+            height: 1.35,
           ),
         ),
       ),

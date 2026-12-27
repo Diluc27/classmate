@@ -69,6 +69,7 @@ class AppUpdateControllerState {
     AppUpdateCheckResult? pendingResult,
     bool clearPendingResult = false,
     AppUpdateManifest? latestCheckedManifest,
+    bool clearLatestCheckedManifest = false,
     DateTime? lastCheckedAt,
     String? errorMessage,
     bool clearError = false,
@@ -89,8 +90,9 @@ class AppUpdateControllerState {
       pendingResult: clearPendingResult
           ? null
           : (pendingResult ?? this.pendingResult),
-      latestCheckedManifest:
-          latestCheckedManifest ?? this.latestCheckedManifest,
+      latestCheckedManifest: clearLatestCheckedManifest
+          ? null
+          : (latestCheckedManifest ?? this.latestCheckedManifest),
       lastCheckedAt: lastCheckedAt ?? this.lastCheckedAt,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       dialogVisible: dialogVisible ?? this.dialogVisible,
@@ -319,7 +321,24 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
   }
 
   Future<void> setIncludePrereleases(bool value) async {
-    state = state.copyWith(includePrereleases: value);
+    if (state.includePrereleases != value) {
+      // Drop stale check/pending state so a prerelease candidate is never
+      // offered (or shown as up to date) after the channel changes.
+      final bool canReset =
+          state.phase == AppUpdatePhase.prompt ||
+          state.phase == AppUpdatePhase.error;
+      state = state.copyWith(
+        includePrereleases: value,
+        status: canReset ? AppUpdateCheckStatus.idle : null,
+        phase: canReset ? AppUpdatePhase.prompt : null,
+        dialogVisible: canReset ? false : null,
+        clearPendingResult: canReset,
+        clearDownloadedApk: canReset,
+        clearDownloadError: canReset,
+        clearError: canReset,
+        clearLatestCheckedManifest: canReset,
+      );
+    }
     if (persistPreferences) {
       await AppUpdatePreferences.setIncludePrereleases(value);
     }
@@ -361,6 +380,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
     Uri endpoint, {
     required bool initialManual,
   }) async {
+    final bool requestIncludePrereleases = state.includePrereleases;
     state = state.copyWith(
       status: AppUpdateCheckStatus.checking,
       clearError: true,
@@ -372,7 +392,7 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
           : null;
       final AppUpdateCheckResult result = await service.check(
         endpoint,
-        includePrereleases: state.includePrereleases,
+        includePrereleases: requestIncludePrereleases,
         lastInstalledTag: lastInstalledTag,
       );
       final DateTime now = clock().toUtc();
@@ -380,6 +400,10 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
         await AppUpdatePreferences.setLastCheckTime(now);
       }
       if (!mounted) return null;
+      if (state.includePrereleases != requestIncludePrereleases) {
+        // Channel toggled while the request was in flight; discard the result.
+        return null;
+      }
 
       final bool effectiveManual = initialManual || _inFlightManual;
       if (result.decision == AppUpdateDecision.none) {
@@ -539,6 +563,26 @@ class AppUpdateController extends StateNotifier<AppUpdateControllerState>
 
         final InstalledAppInfo installed =
             state.installed ?? await service.resolveInstalledInfo();
+        if (!isUpdateCandidateNewer(
+          installed: installed,
+          candidate: manifest,
+        )) {
+          // Already running this version (e.g. app relaunched after install);
+          // clear stale download state instead of re-offering the installer.
+          _completingPath = null;
+          await service.clearBackgroundDownloadStatus();
+          if (!mounted) return;
+          state = state.copyWith(
+            status: AppUpdateCheckStatus.upToDate,
+            phase: AppUpdatePhase.prompt,
+            installed: installed,
+            dialogVisible: false,
+            clearPendingResult: true,
+            clearDownloadedApk: true,
+            clearDownloadError: true,
+          );
+          return;
+        }
         _completingPath = path;
         try {
           final File verified = await service.verifyDownloadedApkArchive(

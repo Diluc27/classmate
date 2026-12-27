@@ -746,5 +746,106 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Toggling Include prereleases clears stale pending prerelease update',
+      (WidgetTester tester) async {
+        final _FakePlatform platform = _FakePlatform(
+          installed: 7,
+          installedVersionName: '1.0.6-beta.1',
+        );
+        await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: _TestUpdateService(
+            platform: platform,
+            fetcher: (Uri uri) async => _manifestJson(
+              versionCode: 8,
+              versionName: '1.0.7-beta.1',
+            ),
+          ),
+          waitForStartupAnimation: true,
+          child: const SettingsScreen(),
+        );
+
+        final ProviderContainer container = ProviderScope.containerOf(
+          tester.element(find.byType(AppUpdateHost)),
+        );
+        final AppUpdateController controller = container.read(
+          appUpdateControllerProvider.notifier,
+        );
+        final AppUpdateCheckResult? result = await controller.checkForUpdates(
+          manual: true,
+        );
+        await tester.pumpAndSettle();
+        expect(result?.decision, isNot(AppUpdateDecision.none));
+        expect(find.byType(AppUpdateDialog), findsOneWidget);
+
+        await controller.setIncludePrereleases(false);
+        await tester.pumpAndSettle();
+        final AppUpdateControllerState state = container.read(
+          appUpdateControllerProvider,
+        );
+        expect(state.includePrereleases, isFalse);
+        expect(state.pendingResult, isNull);
+        expect(state.latestCheckedManifest, isNull);
+        expect(state.status, AppUpdateCheckStatus.idle);
+        expect(state.dialogVisible, isFalse);
+        expect(find.byType(AppUpdateDialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Completed background download is cleared on relaunch when already installed',
+      (WidgetTester tester) async {
+        final Directory tempDir = Directory.systemTemp.createTempSync(
+          'ateno_bg_relaunch_',
+        );
+        addTearDown(() {
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+        final File stagedApk = File('${tempDir.path}/ateno-1.0.7.apk')
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+        final _FakePlatform platform = _FakePlatform(
+          installed: 8,
+          installedVersionName: '1.0.7-beta.1',
+          useBackgroundDownload: true,
+          downloadDir: tempDir.path,
+        )..bgState = BackgroundDownloadState(
+            status: BackgroundDownloadStatus.completed,
+            url: 'https://example.com/ateno-1.0.7.apk',
+            destinationPath: stagedApk.path,
+            expectedSha256: _validSha,
+            displayVersion: 'v1.0.7-beta.1.abcdef1',
+            tagName: 'v1.0.7-beta.1.abcdef1',
+            receivedBytes: 165000000,
+            totalBytes: 165000000,
+          );
+
+        final ProviderContainer container = await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: _TestUpdateService(
+            platform: platform,
+            fetcher: (Uri uri) async => _manifestJson(
+              versionCode: 8,
+              versionName: '1.0.7-beta.1',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(platform.installedApks, isEmpty);
+        expect(platform.clearBgCalls, greaterThanOrEqualTo(1));
+        final AppUpdateControllerState state = container.read(
+          appUpdateControllerProvider,
+        );
+        expect(state.pendingResult, isNull);
+        expect(state.status, AppUpdateCheckStatus.upToDate);
+        expect(find.byType(AppUpdateDialog), findsNothing);
+      },
+    );
   });
 }

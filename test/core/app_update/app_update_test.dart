@@ -51,6 +51,7 @@ AppUpdateManifest _manifest({
 class _FakePlatform extends AppUpdatePlatform {
   _FakePlatform({
     this.installed = 1,
+    this.installedVersionName = '1.0.0',
     this.installedCertSha,
     this.archiveInfo,
     this.directoryPath = '',
@@ -58,7 +59,8 @@ class _FakePlatform extends AppUpdatePlatform {
   });
 
   int installed;
-  final String versionName = '1.0.0';
+  final String installedVersionName;
+  String get versionName => installedVersionName;
   final String packageName = 'com.ateno.app';
   String? installedCertSha;
   ApkArchiveInfo? archiveInfo;
@@ -814,6 +816,162 @@ void main() {
       );
       expect(unknown.status, BackgroundDownloadStatus.idle);
     });
+
+    test(
+      '1.0.6-beta.1+7 detects and hydrates 1.0.7-beta.1+8 from GitHub releases',
+      () async {
+        const String tag = 'v1.0.7-beta.1.abcdef1';
+        const String apkName = 'ateno-1.0.7-beta.1.abcdef1-debug.apk';
+        const String apkUrl =
+            'https://github.com/Diluc27/classmate/releases/download/$tag/$apkName';
+        const String manifestUrl =
+            'https://github.com/Diluc27/classmate/releases/download/$tag/manifest.json';
+        final String releases = jsonEncode(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'tag_name': tag,
+            'prerelease': true,
+            'draft': false,
+            'published_at': '2026-12-27T00:00:00Z',
+            'body':
+                "## What's new\n- Obsidian-style navigation and Settings\n- Faster update checks",
+            'assets': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': apkName,
+                'size': 165000000,
+                'digest': 'sha256:$_validSha',
+                'browser_download_url': apkUrl,
+              },
+              <String, dynamic>{
+                'name': 'manifest.json',
+                'size': 400,
+                'browser_download_url': manifestUrl,
+              },
+            ],
+          },
+        ]);
+        final String manifest = jsonEncode(<String, dynamic>{
+          'versionCode': 8,
+          'versionName': '1.0.7-beta.1',
+          'tagName': tag,
+          'apkUrl': apkUrl,
+          'sha256': _validSha,
+          'sizeBytes': 165000000,
+          'mandatory': false,
+          'minSupportedVersionCode': 1,
+          'releaseNotes':
+              "## What's new\n- Obsidian-style navigation and Settings\n- Faster update checks",
+        });
+        final List<Uri> fetched = <Uri>[];
+        final AppUpdateService service = AppUpdateService(
+          fetcher: (Uri uri) async {
+            fetched.add(uri);
+            return uri.path.endsWith('manifest.json') ? manifest : releases;
+          },
+          byteFetcher:
+              (
+                Uri uri, {
+                int resumeFromBytes = 0,
+                AppUpdateCancelToken? cancelToken,
+              }) async => const AppUpdateDownloadStream(
+                stream: Stream<List<int>>.empty(),
+                isResumed: false,
+              ),
+          platform: _FakePlatform(
+            installed: 7,
+            installedVersionName: '1.0.6-beta.1',
+          ),
+        );
+
+        final AppUpdateCheckResult result = await service.check(
+          Uri.parse(defaultGitHubReleasesUrl),
+        );
+        expect(result.decision, AppUpdateDecision.optional);
+        expect(result.installed.versionCode, 7);
+        expect(result.manifest?.versionCode, 8);
+        expect(result.manifest?.versionName, '1.0.7-beta.1');
+        expect(result.manifest?.tagName, tag);
+        expect(result.manifest?.sha256, _validSha);
+        expect(result.manifest?.sizeBytes, 165000000);
+        expect(fetched, hasLength(2));
+        expect(
+          sanitizeUpdateReleaseNotes(result.manifest?.releaseNotes),
+          contains('Obsidian-style navigation and Settings'),
+        );
+
+        // Disabling prereleases filters out the beta release cleanly.
+        final AppUpdateCheckResult stableOnly = await service.check(
+          Uri.parse(defaultGitHubReleasesUrl),
+          includePrereleases: false,
+        );
+        expect(stableOnly.decision, AppUpdateDecision.none);
+
+        // Already running 1.0.7-beta.1+8 (even with only release metadata)
+        // does not self-offer the same release.
+        final AppUpdateManifest candidate = result.manifest!;
+        expect(
+          isUpdateCandidateNewer(
+            installed: const InstalledAppInfo(
+              packageName: 'com.ateno.app',
+              versionName: '1.0.7-beta.1',
+              versionCode: 8,
+            ),
+            candidate: candidate,
+          ),
+          isFalse,
+        );
+        expect(
+          decideAppUpdate(
+            installedVersionCode: 8,
+            manifest: candidate,
+            installedInfo: const InstalledAppInfo(
+              packageName: 'com.ateno.app',
+              versionName: '1.0.7-beta.1',
+              versionCode: 8,
+            ),
+          ),
+          AppUpdateDecision.none,
+        );
+      },
+    );
+
+    test(
+      'API-only 1.0.7 prerelease candidate still qualifies over 1.0.6-beta.1+7',
+      () {
+        final List<AppUpdateManifest> parsed = parseUpdateReleasesPayload(
+          jsonEncode(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'tag_name': 'v1.0.7-beta.1.abcdef1',
+              'prerelease': true,
+              'draft': false,
+              'assets': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'name': 'ateno-1.0.7-beta.1.abcdef1-debug.apk',
+                  'size': 165000000,
+                  'digest': 'sha256:$_validSha',
+                  'browser_download_url': 'https://example.com/ateno.apk',
+                },
+              ],
+            },
+          ]),
+          includePrereleases: true,
+        );
+        expect(parsed, hasLength(1));
+        final AppUpdateManifest candidate = parsed.single;
+        expect(candidate.hasExplicitVersionCode, isFalse);
+        expect(
+          decideAppUpdate(
+            installedVersionCode: 7,
+            manifest: candidate,
+            installedInfo: const InstalledAppInfo(
+              packageName: 'com.ateno.app',
+              versionName: '1.0.6-beta.1',
+              versionCode: 7,
+            ),
+          ),
+          AppUpdateDecision.optional,
+        );
+      },
+    );
 
     test(
       'sanitizeUpdateReleaseNotes extracts What\'s new and strips metadata',

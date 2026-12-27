@@ -6,9 +6,12 @@ import '../../shared/theme/app_colors.dart';
 import '../../shared/theme/ateno_tokens.dart';
 import '../../core/providers/theme_provider.dart';
 import '../../core/utils/date_utils.dart' as app_utils;
+import '../../core/utils/constants.dart';
 import '../../core/providers/calendar_provider.dart';
 import '../../core/providers/session_provider.dart';
 import '../../core/providers/deadline_provider.dart';
+import '../../core/utils/navigation.dart';
+import '../planner/add_edit_deadline_screen.dart';
 import 'widgets/day_session_list.dart';
 import 'widgets/day_deadline_list.dart';
 
@@ -28,7 +31,25 @@ class CalendarScreen extends ConsumerWidget {
     final allDeadlinesAsync = ref.watch(deadlineListProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Calendar')),
+      appBar: AppBar(
+        title: const Text('Calendar'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.add_rounded),
+            tooltip: 'Add Class',
+            onPressed: () =>
+                openAddClassSheet(context, selectedDate: selectedDate),
+          ),
+          IconButton(
+            icon: const Icon(Icons.event_note_outlined),
+            tooltip: 'Add Deadline',
+            onPressed: () => pushPage(
+              context,
+              const AddEditDeadlineScreen(mode: FormMode.add),
+            ),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           // Calendar
@@ -278,6 +299,29 @@ class CalendarScreen extends ConsumerWidget {
                                   color: AppColors.textMuted,
                                   height: 1.4,
                                 ),
+                              ),
+                              const SizedBox(height: 16),
+                              FilledButton.icon(
+                                onPressed: () => openAddClassSheet(
+                                  context,
+                                  selectedDate: selectedDate,
+                                ),
+                                icon: const Icon(Icons.add_rounded, size: 18),
+                                label: const Text('Add Class'),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: () => pushPage(
+                                  context,
+                                  const AddEditDeadlineScreen(
+                                    mode: FormMode.add,
+                                  ),
+                                ),
+                                icon: const Icon(
+                                  Icons.event_note_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('Add Deadline'),
                               ),
                               const SizedBox(height: 12),
                             ],

@@ -25,7 +25,7 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   testWidgets(
-    'Center FAB does not overlap Calendar or Subjects tabs at 1.0x and 1.3x font scale',
+    'Bottom navigation fits four tabs with no + tab at 1.0x and 1.3x font scale',
     (tester) async {
       // Match emulator logical size (1080x2400 @ 420dpi -> ~411x914 dp)
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -42,28 +42,25 @@ void main() {
         });
         await _pumpPastSplash(tester);
 
-        final fabRect = tester.getRect(find.byType(FloatingActionButton));
-        final calendarRect = tester.getRect(find.text('Calendar'));
-        final subjectsRect = tester.getRect(find.text('Subjects'));
-        final calendarIconRect = tester.getRect(
-          find.byIcon(Icons.calendar_month_outlined),
-        );
-        final subjectsIconRect = tester.getRect(
-          find.byIcon(Icons.auto_stories_outlined),
-        );
-
+        expect(find.byType(FloatingActionButton), findsNothing);
+        const labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
+        Rect? previous;
+        for (final label in labels) {
+          final rect = tester.getRect(find.text(label));
+          expect(rect.width, greaterThan(0));
+          if (previous != null) {
+            expect(
+              rect.left,
+              greaterThanOrEqualTo(previous.right - 0.5),
+              reason: '$label tab must not overlap the previous tab at ${scale}x',
+            );
+          }
+          previous = rect;
+        }
         expect(
-          calendarIconRect.right,
-          lessThan(fabRect.left),
-          reason: 'Calendar icon must not overlap FAB at ${scale}x',
+          tester.getRect(find.text('Planner')).right,
+          lessThanOrEqualTo(411),
         );
-        expect(
-          subjectsIconRect.left,
-          greaterThan(fabRect.right),
-          reason: 'Subjects icon must not overlap FAB at ${scale}x',
-        );
-        expect(calendarRect.right, lessThan(fabRect.left));
-        expect(subjectsRect.left, greaterThan(fabRect.right));
         expect(tester.takeException(), isNull);
       }
     },
@@ -163,6 +160,54 @@ void main() {
 
     expect(find.text(exactSubtitle), findsOneWidget);
     expect(find.text(catchUpSubtitle), findsOneWidget);
+  });
+
+  testWidgets('SettingsScreen renders Obsidian-style grouped sections with icons', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.binding.setSurfaceSize(const Size(411, 5000));
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.build(mode: AppColorMode.dark),
+          home: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final section in [
+      'Semester',
+      'Attendance',
+      'Lecture Schedule',
+      'App',
+      'Notifications & Reminders',
+      'Data',
+    ]) {
+      expect(
+        find.byKey(ValueKey('settings_section_$section')),
+        findsOneWidget,
+        reason: '$section should render as a grouped card section',
+      );
+      expect(find.text(section.toUpperCase()), findsOneWidget);
+    }
+
+    // Rows carry leading icons and key labels remain reachable.
+    expect(find.byIcon(Icons.event_available_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.palette_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.system_update_alt_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline_rounded), findsOneWidget);
+    expect(find.text('Check for updates'), findsOneWidget);
+    expect(find.text('Include prereleases'), findsOneWidget);
+    expect(find.text('About'), findsOneWidget);
+    expect(
+      find.text('Include beta and prerelease builds from GitHub Releases'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   test('Notification small icon drawable exists and backend references it', () {

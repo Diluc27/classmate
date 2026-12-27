@@ -34,6 +34,7 @@ class _PlannerScreenState extends ConsumerState<PlannerScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.add),
+            tooltip: 'Add Deadline',
             onPressed: () => pushPage(
               context,
               const AddEditDeadlineScreen(mode: FormMode.add),
