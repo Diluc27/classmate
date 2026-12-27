@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/app_colors.dart';
+import '../../../shared/theme/ateno_tokens.dart';
 import '../../../shared/widgets/color_dot.dart';
 import '../../../shared/widgets/edit_session_sheet.dart';
 import '../../../shared/widgets/animated_entrance.dart';
+import '../../../core/providers/theme_provider.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/database_provider.dart';
 import '../../../core/providers/subject_provider.dart';
@@ -17,6 +19,8 @@ class DaySessionList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     if (sessions.isEmpty) return const SizedBox.shrink();
 
     return Column(
@@ -26,7 +30,8 @@ class DaySessionList extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child: Text(
             'Classes',
-            style: TextStyle(fontFamily: 'Inter', 
+            style: TextStyle(
+              fontFamily: 'Inter',
               fontSize: 14,
               fontWeight: FontWeight.w600,
               color: AppColors.textPrimary,
@@ -46,6 +51,8 @@ class _SessionTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final subjectAsync = ref.watch(getSubjectProvider(session.subjectId));
 
     return subjectAsync.when(
@@ -69,45 +76,50 @@ class _SessionTile extends ConsumerWidget {
             child: Card(
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 3),
               child: ListTile(
-              leading: ColorDot(color: subjectColor),
-              title: Text(
-                subject.name,
-                style: TextStyle(fontFamily: 'Inter', 
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              subtitle: Text(
-                '${session.startTime} - ${session.endTime}',
-                style: TextStyle(fontFamily: 'Inter', 
-                  fontSize: 12,
-                  color: AppColors.textMuted,
-                ),
-              ),
-              trailing: GestureDetector(
-                onTap: () => _toggleStatus(ref),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                leading: ColorDot(color: subjectColor),
+                title: Text(
+                  subject.name,
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.textPrimary,
                   ),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(12),
+                ),
+                subtitle: Text(
+                  '${session.startTime} - ${session.endTime}',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    color: AppColors.textMuted,
                   ),
-                  child: Text(
-                    isPresent ? 'Present' : (isAbsent ? 'Absent' : 'Cancelled'),
-                    style: TextStyle(fontFamily: 'Inter', 
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: statusColor,
+                ),
+                trailing: GestureDetector(
+                  onTap: () => _toggleStatus(ref),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      isPresent
+                          ? 'Present'
+                          : (isAbsent ? 'Absent' : 'Cancelled'),
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: statusColor,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
           ),
         );
       },

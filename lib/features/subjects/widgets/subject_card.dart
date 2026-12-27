@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/app_colors.dart';
+import '../../../shared/theme/ateno_tokens.dart';
 import '../../../shared/widgets/animated_entrance.dart';
+import '../../../core/providers/theme_provider.dart';
 import '../../../core/services/attendance_service.dart';
 import '../../../core/database/app_database.dart';
 import '../../../core/utils/constants.dart';
@@ -31,6 +33,8 @@ class SubjectCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final subjectColor = Color(
       int.parse(subject.colorHex.replaceFirst('#', '0xFF')),
     );
@@ -48,9 +52,7 @@ class SubjectCard extends ConsumerWidget {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              border: Border(
-                left: BorderSide(color: subjectColor, width: 4),
-              ),
+              border: Border(left: BorderSide(color: subjectColor, width: 4)),
             ),
             padding: const EdgeInsets.all(16),
             child: Row(

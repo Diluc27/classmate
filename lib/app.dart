@@ -1,13 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 
-import 'core/providers/theme_provider.dart';
 import 'core/app_update/app_update_host.dart';
+import 'core/providers/theme_provider.dart';
 import 'core/providers/calendar_provider.dart';
 import 'shared/theme/app_colors.dart';
 import 'shared/theme/app_theme.dart';
@@ -95,7 +93,7 @@ class AtenoApp extends ConsumerStatefulWidget {
 
 class _AtenoAppState extends ConsumerState<AtenoApp>
     with WidgetsBindingObserver {
-  Timer? _cleanupTimer;
+  late final GoRouter _router;
 
   @override
   void initState() {
@@ -104,14 +102,11 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
     _branchRouteDepths.fillRange(0, _branchRouteDepths.length, 0);
     _branchRouteRefresh.value = 0;
     shellOverlayDepth.value = 0;
+    _router = _createAtenoRouter();
 
-    // Start notification cleanup only after the splash intro has finished so
-    // platform/DB work never competes with the opening animation.
+    // Deferred cleanup of expired recurring notifications
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _cleanupTimer = Timer(const Duration(milliseconds: 2500), () {
-        if (mounted) _cleanupExpiredNotifications();
-      });
+      _cleanupExpiredNotifications();
     });
   }
 
@@ -131,8 +126,8 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
 
   @override
   void dispose() {
-    _cleanupTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    _router.dispose();
     super.dispose();
   }
 
@@ -187,13 +182,15 @@ class _AtenoAppState extends ConsumerState<AtenoApp>
       darkTheme: AppTheme.build(mode: darkMode, settings: settings),
       themeMode: flutterThemeMode(themePreference),
       routerConfig: _router,
-      builder: (BuildContext context, Widget? child) =>
-          AppUpdateHost(child: child ?? const SizedBox.shrink()),
+      builder: (BuildContext context, Widget? child) => AppUpdateHost(
+        waitForStartupAnimation: true,
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }
 
-final _router = GoRouter(
+GoRouter _createAtenoRouter() => GoRouter(
   initialLocation: '/splash',
   routes: [
     GoRoute(
@@ -207,8 +204,30 @@ final _router = GoRouter(
         builder: (context, state) => const DesignGalleryScreen(),
       ),
     StatefulShellRoute.indexedStack(
-      builder: (context, state, navigationShell) =>
-          _RootShell(navigationShell: navigationShell),
+      pageBuilder: (context, state, navigationShell) {
+        final effectiveMotion = AtenoMotionTokens.resolveEffective(context);
+        final Duration fadeDuration = switch (effectiveMotion) {
+          MotionPreference.off => Duration.zero,
+          MotionPreference.reduced => const Duration(milliseconds: 150),
+          MotionPreference.full => const Duration(milliseconds: 250),
+        };
+        return CustomTransitionPage<void>(
+          key: state.pageKey,
+          transitionDuration: fadeDuration,
+          reverseTransitionDuration: fadeDuration,
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            if (fadeDuration == Duration.zero) return child;
+            return FadeTransition(
+              opacity: CurvedAnimation(
+                parent: animation,
+                curve: Curves.easeOutCubic,
+              ),
+              child: child,
+            );
+          },
+          child: _RootShell(navigationShell: navigationShell),
+        );
+      },
       branches: [
         // ── Home tab ──
         StatefulShellBranch(
@@ -419,6 +438,7 @@ class _RootShellState extends State<_RootShell>
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return ValueListenableBuilder<int>(
       valueListenable: shellOverlayDepth,
       builder: (context, overlayDepth, _) {
@@ -430,6 +450,94 @@ class _RootShellState extends State<_RootShell>
                 _branchRouteDepths[widget.navigationShell.currentIndex];
             final showShellFab =
                 overlayDepth == 0 && !branchCanPop && branchDepth <= 1;
+            const icons = [
+              [Icons.home_rounded, Icons.home_outlined],
+              [Icons.calendar_month_rounded, Icons.calendar_month_outlined],
+              [Icons.auto_stories_rounded, Icons.auto_stories_outlined],
+              [Icons.assignment_rounded, Icons.assignment_outlined],
+            ];
+            const labels = ['Home', 'Calendar', 'Subjects', 'Planner'];
+
+            Widget buildTab(int index) {
+              final isSelected = widget.navigationShell.currentIndex == index;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => _goBranch(index),
+                  behavior: HitTestBehavior.opaque,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: Center(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 250),
+                              transitionBuilder: (child, animation) {
+                                return ScaleTransition(
+                                  scale: animation,
+                                  child: FadeTransition(
+                                    opacity: animation,
+                                    child: child,
+                                  ),
+                                );
+                              },
+                              child: Icon(
+                                isSelected ? icons[index][0] : icons[index][1],
+                                key: ValueKey('nav_${index}_$isSelected'),
+                                size: isSelected ? 26 : 24,
+                                color: isSelected
+                                    ? tokens.primary
+                                    : tokens.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: AnimatedDefaultTextStyle(
+                            duration: const Duration(milliseconds: 200),
+                            style: TextStyle(
+                              fontSize: isSelected ? 11.5 : 11,
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              color: isSelected
+                                  ? tokens.primary
+                                  : tokens.textMuted,
+                            ),
+                            child: Text(
+                              labels[index],
+                              maxLines: 1,
+                              softWrap: false,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 300),
+                          curve: Curves.easeOutCubic,
+                          width: isSelected ? 20 : 0,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? tokens.primary
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
             return PopScope(
               canPop: false,
               onPopInvokedWithResult: (didPop, result) {
@@ -479,10 +587,10 @@ class _RootShellState extends State<_RootShell>
                     FloatingActionButtonLocation.centerDocked,
                 bottomNavigationBar: Container(
                   decoration: BoxDecoration(
-                    color: AppColors.surfaceCard,
+                    color: tokens.surfaceCard,
                     border: Border(
                       top: BorderSide(
-                        color: AppColors.border.withValues(alpha: 0.3),
+                        color: tokens.border.withValues(alpha: 0.3),
                         width: 0.5,
                       ),
                     ),
@@ -494,107 +602,13 @@ class _RootShellState extends State<_RootShell>
                         vertical: 6,
                       ),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceAround,
-                        children: List.generate(4, (index) {
-                          final isSelected =
-                              widget.navigationShell.currentIndex == index;
-                          final icons = [
-                            [Icons.home_rounded, Icons.home_outlined],
-                            [
-                              Icons.calendar_month_rounded,
-                              Icons.calendar_month_outlined,
-                            ],
-                            [
-                              Icons.auto_stories_rounded,
-                              Icons.auto_stories_outlined,
-                            ],
-                            [
-                              Icons.assignment_rounded,
-                              Icons.assignment_outlined,
-                            ],
-                          ];
-                          final labels = [
-                            'Home',
-                            'Calendar',
-                            'Subjects',
-                            'Planner',
-                          ];
-                          return Expanded(
-                            child: GestureDetector(
-                              onTap: () => _goBranch(index),
-                              behavior: HitTestBehavior.opaque,
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 200),
-                                curve: Curves.easeOutCubic,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 6,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 250,
-                                      ),
-                                      transitionBuilder: (child, animation) {
-                                        return ScaleTransition(
-                                          scale: animation,
-                                          child: FadeTransition(
-                                            opacity: animation,
-                                            child: child,
-                                          ),
-                                        );
-                                      },
-                                      child: Icon(
-                                        isSelected
-                                            ? icons[index][0]
-                                            : icons[index][1],
-                                        key: ValueKey(
-                                          'nav_${index}_$isSelected',
-                                        ),
-                                        size: isSelected ? 26 : 24,
-                                        color: isSelected
-                                            ? AppColors.primary
-                                            : AppColors.textMuted,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    AnimatedDefaultTextStyle(
-                                      duration: const Duration(
-                                        milliseconds: 200,
-                                      ),
-                                      style: TextStyle(
-                                        fontSize: isSelected ? 11.5 : 11,
-                                        fontWeight: isSelected
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
-                                        color: isSelected
-                                            ? AppColors.primary
-                                            : AppColors.textMuted,
-                                      ),
-                                      child: Text(labels[index]),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    AnimatedContainer(
-                                      duration: const Duration(
-                                        milliseconds: 300,
-                                      ),
-                                      curve: Curves.easeOutCubic,
-                                      width: isSelected ? 20 : 0,
-                                      height: 3,
-                                      decoration: BoxDecoration(
-                                        color: isSelected
-                                            ? AppColors.primary
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          );
-                        }),
+                        children: [
+                          buildTab(0),
+                          buildTab(1),
+                          const SizedBox(width: 68),
+                          buildTab(2),
+                          buildTab(3),
+                        ],
                       ),
                     ),
                   ),

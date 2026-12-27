@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -10,6 +11,8 @@ import 'package:drift/drift.dart' hide Column;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../../core/app_update/app_update.dart';
+import '../../core/app_update/app_update_host.dart';
 import '../../core/services/android_share_service.dart';
 import '../../core/services/notification_service.dart';
 import '../../core/services/reminder_guardian.dart';
@@ -17,6 +20,7 @@ import '../../core/providers/theme_provider.dart';
 import '../../core/utils/navigation.dart';
 import '../../features/debug/design_gallery_screen.dart';
 import '../../shared/theme/app_colors.dart';
+import '../../shared/theme/ateno_tokens.dart';
 import '../../core/utils/constants.dart';
 import '../../core/providers/database_provider.dart';
 import '../../core/services/session_generator.dart';
@@ -36,7 +40,9 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
   /// Read the stored test reminder button preference from SharedPreferences.
   /// Defaults to true if no preference is stored.
-  static Future<bool> isTestReminderButtonEnabled({SharedPreferences? prefs}) async {
+  static Future<bool> isTestReminderButtonEnabled({
+    SharedPreferences? prefs,
+  }) async {
     final p = prefs ?? await SharedPreferences.getInstance();
     return shouldShowTestReminderButton(p.getBool(prefShowTestReminderButton));
   }
@@ -45,7 +51,8 @@ class SettingsScreen extends ConsumerStatefulWidget {
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+class _SettingsScreenState extends ConsumerState<SettingsScreen>
+    with WidgetsBindingObserver {
   DateTime? _semesterStart;
   DateTime? _semesterEnd;
   double _defaultTarget = defaultTargetPercent.toDouble();
@@ -62,9 +69,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadSettings();
     _loadLectureConfig();
     _checkNotificationPermission();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(
+          ref
+              .read(appUpdateControllerProvider.notifier)
+              .loadInstalledInfoOnly(),
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshNotificationPermission();
+    }
+  }
+
+  Future<void> _refreshNotificationPermission() async {
+    if (!Platform.isAndroid) return;
+    final ns = NotificationService();
+    await ns.init();
+    final plugin = ns.resolveAndroidPlugin();
+    final granted = await plugin?.areNotificationsEnabled() ?? false;
+    if (mounted) setState(() => _notificationGranted = granted);
   }
 
   Future<void> _checkNotificationPermission() async {
@@ -80,28 +119,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final sent = await ns.showTestNotification();
     if (!mounted) return;
     if (sent) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Test notification scheduled — check in 5 seconds'),
-          duration: Duration(seconds: 3),
-        ),
-      );
+      setState(() => _notificationGranted = true);
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Test notification sent — check your notification shade',
+            ),
+            duration: Duration(seconds: 3),
+          ),
+        );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Notification permission denied — enable in system settings'),
-          duration: Duration(seconds: 4),
-        ),
-      );
+      await _refreshNotificationPermission();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Notification permission denied — enable in system settings',
+            ),
+            duration: Duration(seconds: 4),
+          ),
+        );
     }
   }
 
   Future<void> _checkExactAlarmStatus() async {
     if (!Platform.isAndroid) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Exact alarms: not applicable (iOS)')),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('Exact alarms: not applicable (iOS)')),
+        );
       return;
     }
     try {
@@ -110,20 +162,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final plugin = ns.resolveAndroidPlugin();
       final canExact = await plugin?.canScheduleExactNotifications() ?? false;
       if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
       if (canExact) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           const SnackBar(
-            content: Text('Exact alarms: GRANTED — reminders will fire on time'),
+            content: Text(
+              'Exact alarms: GRANTED — reminders will fire on time',
+            ),
             backgroundColor: Color(0xFF2E7D32),
             duration: Duration(seconds: 4),
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
+        messenger.showSnackBar(
           SnackBar(
-            content: const Text('Exact alarms: DENIED — reminders may be delayed. Tap to open settings'),
+            content: const Text(
+              'Exact alarms: DENIED — reminders may be delayed. Tap to open settings',
+            ),
             backgroundColor: const Color(0xFFC62828),
             duration: const Duration(seconds: 6),
+            persist: false,
             action: SnackBarAction(
               label: 'Open Settings',
               textColor: Colors.white,
@@ -137,9 +196,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error checking alarm status: $e')),
-      );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Error checking alarm status: $e')),
+        );
     }
   }
 
@@ -210,9 +271,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Guardian check error: $e')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Guardian check error: $e')));
     }
   }
 
@@ -224,7 +285,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (mounted) setState(() => _notificationGranted = granted);
     if (!granted && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Notification permission denied — enable in app settings')),
+        const SnackBar(
+          content: Text(
+            'Notification permission denied — enable in app settings',
+          ),
+        ),
       );
     }
   }
@@ -235,8 +300,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final end = prefs.getString(prefSemesterEnd);
     final target = prefs.getInt(prefDefaultTargetPercent);
     final exact = prefs.getBool(prefExactReminders) ?? false;
-    final catchUp = await ReminderGuardian.isBackgroundCatchUpEnabled(prefs: prefs);
-    final showTestReminder = await SettingsScreen.isTestReminderButtonEnabled(prefs: prefs);
+    final catchUp = await ReminderGuardian.isBackgroundCatchUpEnabled(
+      prefs: prefs,
+    );
+    final showTestReminder = await SettingsScreen.isTestReminderButtonEnabled(
+      prefs: prefs,
+    );
     if (mounted) {
       setState(() {
         if (start != null) _semesterStart = DateTime.tryParse(start);
@@ -371,15 +440,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         id: const Value(1),
         collegeName: Value(_collegeName.isEmpty ? null : _collegeName),
         lectureDurationMins: Value(_lectureDuration),
-        firstLectureStart: Value('${_firstLectureStart.hour.toString().padLeft(2, '0')}:${_firstLectureStart.minute.toString().padLeft(2, '0')}'),
-        breakStart: Value('${_breakStart!.hour.toString().padLeft(2, '0')}:${_breakStart!.minute.toString().padLeft(2, '0')}'),
-        breakEnd: Value('${_breakEnd!.hour.toString().padLeft(2, '0')}:${_breakEnd!.minute.toString().padLeft(2, '0')}'),
+        firstLectureStart: Value(
+          '${_firstLectureStart.hour.toString().padLeft(2, '0')}:${_firstLectureStart.minute.toString().padLeft(2, '0')}',
+        ),
+        breakStart: Value(
+          '${_breakStart!.hour.toString().padLeft(2, '0')}:${_breakStart!.minute.toString().padLeft(2, '0')}',
+        ),
+        breakEnd: Value(
+          '${_breakEnd!.hour.toString().padLeft(2, '0')}:${_breakEnd!.minute.toString().padLeft(2, '0')}',
+        ),
       ),
     );
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Lecture schedule saved')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Lecture schedule saved')));
     }
   }
 
@@ -427,6 +502,96 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     if (selected == null) return;
     await ref.read(themeSettingsProvider.notifier).setMotion(selected);
+  }
+
+  Future<void> _checkForUpdates() async {
+    final updateStateBefore = ref.read(appUpdateControllerProvider);
+    final controller = ref.read(appUpdateControllerProvider.notifier);
+    if (updateStateBefore.hasActiveUpdateFlow) {
+      controller.showPendingDialog();
+      return;
+    }
+    final result = await controller.checkForUpdates(manual: true);
+    if (!mounted) return;
+    final updateState = ref.read(appUpdateControllerProvider);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    if (result != null && result.decision == AppUpdateDecision.none) {
+      final latest = updateState.latestCheckedManifest?.displayVersion;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            latest != null
+                ? 'You are on the latest version (checked: $latest).'
+                : 'You are on the latest version.',
+          ),
+        ),
+      );
+    } else if (updateState.status == AppUpdateCheckStatus.error) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            updateState.errorMessage ?? 'Could not check for updates.',
+          ),
+          action: SnackBarAction(
+            label: 'Retry',
+            onPressed: () {
+              unawaited(_checkForUpdates());
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  String _formatInstalledVersion(InstalledAppInfo? installed) {
+    final String version = installed?.versionName ?? '1.0.0';
+    final int code = installed?.versionCode ?? 1;
+    final String? commit = ref.read(appUpdateConfigProvider).buildCommit;
+    if (commit != null && commit.isNotEmpty) {
+      return 'v$version (build $code · $commit)';
+    }
+    return 'v$version (build $code)';
+  }
+
+  String _buildUpdateSubtitle(AppUpdateControllerState updateState) {
+    final String base = _formatInstalledVersion(updateState.installed);
+    if (updateState.phase == AppUpdatePhase.downloading) {
+      final int? total =
+          updateState.totalBytes ??
+          updateState.pendingResult?.manifest?.sizeBytes;
+      if (total != null && total > 0) {
+        final int pct = ((updateState.receivedBytes / total) * 100)
+            .clamp(0, 100)
+            .round();
+        return '$base · Downloading update… $pct%';
+      }
+      return '$base · Downloading update…';
+    }
+    if (updateState.phase == AppUpdatePhase.verifying) {
+      return '$base · Verifying update…';
+    }
+    if (updateState.phase == AppUpdatePhase.permissionRequired ||
+        updateState.phase == AppUpdatePhase.readyToInstall ||
+        updateState.phase == AppUpdatePhase.installCancelled) {
+      final ver =
+          updateState.pendingResult?.manifest?.displayVersion ?? 'update';
+      return '$base · Ready to install $ver';
+    }
+    return switch (updateState.status) {
+      AppUpdateCheckStatus.checking => '$base · Checking GitHub Releases…',
+      AppUpdateCheckStatus.upToDate =>
+        updateState.latestCheckedManifest != null
+            ? '$base · Up to date (${updateState.latestCheckedManifest!.displayVersion})'
+            : '$base · Up to date',
+      AppUpdateCheckStatus.updateAvailable =>
+        updateState.pendingResult?.manifest != null
+            ? '$base · Update available: ${updateState.pendingResult!.manifest!.displayVersion}'
+            : '$base · Update available',
+      AppUpdateCheckStatus.error =>
+        '$base · ${updateState.errorMessage ?? 'Check failed'}',
+      AppUpdateCheckStatus.idle => '$base · Tap to check for updates',
+    };
   }
 
   Future<void> _importData() async {
@@ -533,7 +698,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final endTime = slJson['endTime'] as String? ?? '00:00';
 
       // Skip if conflicting slot already exists
-      final hasConflict = await slotDao.hasConflict(weekday, startTime, endTime);
+      final hasConflict = await slotDao.hasConflict(
+        weekday,
+        startTime,
+        endTime,
+      );
       if (hasConflict) continue;
 
       await slotDao.insertSlot(
@@ -629,17 +798,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     await prefs.remove(prefCardStyle);
     await prefs.remove(prefDensity);
     await prefs.remove(prefMotionMode);
+    await prefs.remove(prefUpdateIncludePrereleases);
+    await prefs.remove(prefUpdateLastCheckMs);
+    await prefs.remove(prefUpdateDismissedTag);
+    await prefs.remove(prefUpdateLastInstalledTag);
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('All data cleared.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('All data cleared.')));
 
     // Pop back so user sees the empty app state
     Navigator.of(context).pop();
     ref.invalidate(databaseProvider);
     ref.invalidate(themeSettingsProvider);
     ref.invalidate(themeModeProvider);
+    ref.invalidate(appUpdateControllerProvider);
   }
 
   Future<void> _exportData() async {
@@ -765,14 +939,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   children: [
                     Text(
                       'Default Target %',
-                      style: TextStyle(fontFamily: 'Inter', 
+                      style: TextStyle(
+                        fontFamily: 'Inter',
                         fontSize: 14,
                         color: AppColors.textPrimary,
                       ),
                     ),
                     Text(
                       '${_defaultTarget.round()}%',
-                      style: TextStyle(fontFamily: 'Inter', 
+                      style: TextStyle(
+                        fontFamily: 'Inter',
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                         color: AppColors.primary,
@@ -813,7 +989,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Text('Duration (min): ', style: TextStyle(fontSize: 14)),
+                    const Text(
+                      'Duration (min): ',
+                      style: TextStyle(fontSize: 14),
+                    ),
                     SizedBox(
                       width: 80,
                       child: TextFormField(
@@ -839,7 +1018,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       context: context,
                       initialTime: _firstLectureStart,
                     );
-                    if (picked != null) setState(() => _firstLectureStart = picked);
+                    if (picked != null) {
+                      setState(() => _firstLectureStart = picked);
+                    }
                   },
                 ),
                 _SettingTile(
@@ -848,7 +1029,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   onTap: () async {
                     final picked = await showTimePicker(
                       context: context,
-                      initialTime: _breakStart ?? const TimeOfDay(hour: 12, minute: 0),
+                      initialTime:
+                          _breakStart ?? const TimeOfDay(hour: 12, minute: 0),
                     );
                     if (picked != null) setState(() => _breakStart = picked);
                   },
@@ -859,7 +1041,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   onTap: () async {
                     final picked = await showTimePicker(
                       context: context,
-                      initialTime: _breakEnd ?? const TimeOfDay(hour: 13, minute: 0),
+                      initialTime:
+                          _breakEnd ?? const TimeOfDay(hour: 13, minute: 0),
                     );
                     if (picked != null) setState(() => _breakEnd = picked);
                   },
@@ -915,14 +1098,54 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             onTap: _exportData,
           ),
           _SettingTile(
-            title: 'About',
-            subtitle: 'Ateno v1.0.6-beta.1',
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => showAboutDialog(
-              context: context,
-              applicationName: 'Ateno',
-              applicationVersion: '1.0.6-beta.1 (build 7)',
+            title: 'Check for updates',
+            subtitle: _buildUpdateSubtitle(
+              ref.watch(appUpdateControllerProvider),
             ),
+            trailing:
+                ref.watch(appUpdateControllerProvider).status ==
+                    AppUpdateCheckStatus.checking
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right),
+            onTap: _checkForUpdates,
+          ),
+          _SettingTile(
+            title: 'Include prereleases',
+            subtitle: 'Check master prerelease builds on GitHub',
+            trailing: Switch(
+              value: ref.watch(appUpdateControllerProvider).includePrereleases,
+              onChanged: (v) => ref
+                  .read(appUpdateControllerProvider.notifier)
+                  .setIncludePrereleases(v),
+            ),
+            onTap: () {
+              final current = ref
+                  .read(appUpdateControllerProvider)
+                  .includePrereleases;
+              ref
+                  .read(appUpdateControllerProvider.notifier)
+                  .setIncludePrereleases(!current);
+            },
+          ),
+          _SettingTile(
+            title: 'About',
+            subtitle:
+                'Ateno ${_formatInstalledVersion(ref.watch(appUpdateControllerProvider).installed)}',
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              final installed = ref.read(appUpdateControllerProvider).installed;
+              final ver = installed?.versionName ?? '1.0.0';
+              final code = installed?.versionCode ?? 1;
+              showAboutDialog(
+                context: context,
+                applicationName: 'Ateno',
+                applicationVersion: '$ver (build $code)',
+              );
+            },
           ),
 
           const Divider(),
@@ -934,8 +1157,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             subtitle: _notificationGranted == null
                 ? 'Checking...'
                 : _notificationGranted!
-                    ? 'Notifications enabled'
-                    : 'Notifications disabled — tap to enable',
+                ? 'Notifications enabled'
+                : 'Notifications disabled — tap to enable',
             trailing: Icon(
               _notificationGranted == true
                   ? Icons.notifications_active
@@ -957,7 +1180,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SettingTile(
             title: 'Exact reminders',
             subtitle:
-                'on means it rings at the exact minute but needs a system permission; off means it may arrive a few minutes late.',
+                'On means it rings at the exact minute but needs a system permission; off means it may arrive a few minutes late.',
             trailing: Switch(
               value: _exactReminders,
               onChanged: _onExactRemindersChanged,
@@ -967,7 +1190,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SettingTile(
             title: 'Background catch-up',
             subtitle:
-                're-checks reminders about every 15 minutes so they survive reboots and background kills',
+                'Re-checks reminders about every 15 minutes so they survive reboots and background kills',
             trailing: Switch(
               value: _backgroundCatchUp,
               onChanged: _onBackgroundCatchUpChanged,
@@ -980,7 +1203,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.warning),
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 18,
+                    color: AppColors.warning,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -1059,7 +1286,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           _SectionHeader(title: 'Data'),
           _SettingTile(
             title: 'Clear All Data',
-            subtitle: 'Delete all subjects, deadlines, sessions, and reset settings',
+            subtitle:
+                'Delete all subjects, deadlines, sessions, and reset settings',
             trailing: const Icon(Icons.delete_outline, color: Colors.redAccent),
             onTap: _clearAllData,
           ),
@@ -1076,6 +1304,7 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 28, 16, 10),
       child: Row(
@@ -1084,7 +1313,7 @@ class _SectionHeader extends StatelessWidget {
             width: 4,
             height: 14,
             decoration: BoxDecoration(
-              color: AppColors.primary,
+              color: tokens.primary,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -1095,7 +1324,7 @@ class _SectionHeader extends StatelessWidget {
               fontFamily: 'Inter',
               fontSize: 12,
               fontWeight: FontWeight.w700,
-              color: AppColors.textMuted,
+              color: tokens.textMuted,
               letterSpacing: 1.2,
             ),
           ),
@@ -1120,17 +1349,27 @@ class _SettingTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tokens = AtenoTokens.of(context);
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
       title: Text(
         title,
-        style: TextStyle(fontFamily: 'Inter', fontSize: 15, fontWeight: FontWeight.w500),
+        style: TextStyle(
+          fontFamily: 'Inter',
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+          color: tokens.textPrimary,
+        ),
       ),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 2),
         child: Text(
           subtitle,
-          style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppColors.textMuted),
+          style: TextStyle(
+            fontFamily: 'Inter',
+            fontSize: 13,
+            color: tokens.textMuted,
+          ),
         ),
       ),
       trailing: trailing,

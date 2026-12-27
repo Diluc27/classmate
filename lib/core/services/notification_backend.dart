@@ -62,13 +62,16 @@ class FlutterNotificationBackend implements NotificationBackend {
   Future<void> initialize() async {
     if (_initialized) return;
     tz_data.initializeTimeZones();
-    const androidSettings =
-        AndroidInitializationSettings('@mipmap/launcher_icon');
+    const androidSettings = AndroidInitializationSettings('ic_stat_ateno');
     const settings = InitializationSettings(android: androidSettings);
-    await _plugin.initialize(settings,
-        onDidReceiveNotificationResponse: (response) {
-      debugPrint('[NotificationService] Notification tapped: ${response.payload}');
-    });
+    await _plugin.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (response) {
+        debugPrint(
+          '[NotificationService] Notification tapped: ${response.payload}',
+        );
+      },
+    );
     _initialized = true;
   }
 
@@ -76,8 +79,10 @@ class FlutterNotificationBackend implements NotificationBackend {
   Future<bool> requestPermission() async {
     if (!Platform.isAndroid) return true;
 
-    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final androidImpl = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     if (androidImpl == null) return true;
 
     final granted = await androidImpl.requestNotificationsPermission();
@@ -113,8 +118,10 @@ class FlutterNotificationBackend implements NotificationBackend {
 
   @override
   Future<bool> canScheduleExactNotifications() async {
-    final androidImpl = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final androidImpl = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     return await androidImpl?.canScheduleExactNotifications() ?? false;
   }
 
@@ -124,14 +131,14 @@ class FlutterNotificationBackend implements NotificationBackend {
     return prefs.getBool(prefExactReminders) ?? false;
   }
 
-  AndroidNotificationDetails get _androidDetails =>
-      AndroidNotificationDetails(
-        _channelId,
-        _channelName,
-        channelDescription: 'Reminders for upcoming deadlines',
-        importance: Importance.high,
-        priority: Priority.high,
-      );
+  AndroidNotificationDetails get _androidDetails => AndroidNotificationDetails(
+    _channelId,
+    _channelName,
+    channelDescription: 'Reminders for upcoming deadlines',
+    icon: 'ic_stat_ateno',
+    importance: Importance.high,
+    priority: Priority.high,
+  );
 
   @override
   Future<void> schedule({
@@ -175,6 +182,7 @@ class FlutterNotificationBackend implements NotificationBackend {
           _channelId,
           _channelName,
           channelDescription: 'Reminders for upcoming deadlines',
+          icon: 'ic_stat_ateno',
           importance: Importance.high,
           priority: Priority.high,
           playSound: true,
@@ -185,7 +193,9 @@ class FlutterNotificationBackend implements NotificationBackend {
 
   @override
   AndroidFlutterLocalNotificationsPlugin? resolveAndroidPlugin() {
-    return _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    return _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
   }
 }

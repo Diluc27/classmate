@@ -1,128 +1,79 @@
-# Custom in-app updates
+# Ateno In-App Updates
 
-Ateno uses a small self-hosted update flow for Android release APKs. No
-third-party update service is involved: the app fetches a JSON manifest from
-`ATENO_UPDATE_MANIFEST_URL`, compares `versionCode` with the installed APK,
-downloads the APK, verifies its SHA-256 and hands it to the Android package
-installer through a `FileProvider`.
+Ateno checks for Android APK updates directly against public GitHub Releases
+(`https://api.github.com/repos/Diluc27/classmate/releases`) with no API token
+or third-party update SDK, and also supports a custom `manifest.json` /
+`update.json` asset for local testing or custom hosting.
 
-Update checks are **disabled by default**. Normal builds make no update network
-calls unless the manifest URL is supplied at build time.
+## Release Channel & Version Policy
 
-## Manifest format
+1. **Prerelease Channel (Default ON):**
+   - Current CI/master builds (such as `v1.0.0-master.ae1ba64`) are published
+     as GitHub `prerelease: true` releases.
+   - `Settings -> App -> Include prereleases` defaults to `true` so in-app
+     update checks discover master prereleases out of the box; toggling it off
+     restricts checks to non-prerelease releases. Draft releases are always ignored.
+2. **Release Parsing:**
+   - Selects `ateno-*.apk` first (or any `.apk` asset), reads asset `size` and
+     GitHub's `digest` (`sha256:...`), and optionally hydrates an attached
+     `update.json` / `manifest.json` asset when present.
+   - Optional override `--dart-define=ATENO_UPDATE_MANIFEST_URL=...` accepts
+     HTTPS URLs anywhere and plain HTTP only for `localhost`, `127.0.0.1`, and
+     `10.0.2.2`.
+3. **Version Comparison & Anti-Downgrade Rules:**
+   - Never offer or install an update whose explicit `versionCode` is lower
+     than the installed Android `versionCode`, or whose SemVer
+     `(major, minor, patch)` is lower.
+   - Any candidate with higher SemVer (and `versionCode >= installed`) or higher
+     explicit `versionCode` is offered.
+   - For equal SemVer/implicit build numbers (for example `1.0.0+1` vs
+     `v1.0.0-master.<sha>`), optional compile-time `ATENO_BUILD_COMMIT` /
+     `ATENO_BUILD_TIME` (or `lastInstalledTag`) compares master builds without
+     self-looping on plain local `1.0.0+1` builds.
+
+## Manifest Schema (`update.json` / `manifest.json`)
 
 ```json
 {
   "versionCode": 2,
   "versionName": "1.0.1",
-  "apkUrl": "https://downloads.example.com/ateno-1.0.1.apk",
+  "apkUrl": "https://github.com/Diluc27/classmate/releases/download/v1.0.1/ateno-v1.0.1.apk",
   "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "sizeBytes": 165180000,
   "mandatory": false,
   "minSupportedVersionCode": 1,
-  "releaseNotes": "Bug fixes and speed-ups."
+  "releaseNotes": "Bug fixes and improvements."
 }
 ```
 
-| Field | Required | Rules |
-| --- | --- | --- |
-| `versionCode` | yes | Positive integer; must be greater than the installed version to trigger an update. |
-| `versionName` | yes | Non-empty display version string. |
-| `apkUrl` | yes | Absolute URL. HTTPS is required; plain HTTP is accepted only for `localhost`, `127.0.0.1` and `10.0.2.2` (emulator host loopback). |
-| `sha256` | yes | Exactly 64 hexadecimal characters (case-insensitive); the downloaded APK must match before install. |
-| `mandatory` | no | Boolean, default `false`. `true` forces the update dialog with no dismiss option. |
-| `minSupportedVersionCode` | no | Positive integer. Installed versions below this value get a mandatory update. |
-| `releaseNotes` | no | String shown in the dialog when non-empty. |
+## Download, Integrity Verification & Install Flow
 
-Decision rules:
+1. Downloads to app-private cache (`cacheDir/updates/`) via `.part` temporary
+   file with `Range: bytes=...` resume support, explicit cancellation, and
+   `403`/`429`/`404`/timeout/truncation handling.
+2. Computes SHA-256 over the full downloaded APK and verifies it against the
+   GitHub asset `digest` / manifest `sha256`. Any mismatch or incomplete file is
+   immediately deleted and never passed to the installer.
+3. Calls Android `PackageManager.getPackageArchiveInfo` (`inspectApkArchive`)
+   before launching the installer to verify:
+   - `packageName == com.ateno.app`
+   - `versionCode >= installedVersionCode`
+   - Signing certificate SHA-256 matches the currently installed app.
+4. Checks `canRequestPackageInstalls()` (`REQUEST_INSTALL_PACKAGES`), directs
+   the user to Android Settings (`ACTION_MANAGE_UNKNOWN_APP_SOURCES`) if denied,
+   re-checks automatically on app resume, and launches Android's PackageInstaller
+   confirmation via `FileProvider` (`${applicationId}.fileprovider`).
 
-1. `manifest.versionCode <= installedVersionCode` -> no update (downgrades are
-   also refused during download).
-2. `mandatory == true` or `installedVersionCode < minSupportedVersionCode` ->
-   mandatory update (cannot be dismissed).
-3. Otherwise -> optional update (shown on every app open unless **Later** was
-   chosen for that `versionCode`; tapping outside dismisses only for the
-   current open, and a newer `versionCode` prompts again).
+## Signing Reality & Release Signing Requirements
 
-The manifest URL itself follows the same HTTPS/local-HTTP rule.
-
-## Building with updates enabled
-
-```powershell
-flutter build apk --release `
-  --dart-define=ATENO_UPDATE_MANIFEST_URL=https://downloads.example.com/manifest.json
-```
-
-Without `--dart-define=ATENO_UPDATE_MANIFEST_URL=...`, the update host is a
-pass-through and performs no fetch.
-
-## Release steps
-
-1. Bump `version` in `pubspec.yaml` (for example `1.0.0+1` -> `1.0.1+2`). The
-   `+N` value becomes the Android `versionCode`.
-2. Build the signed release APK with the manifest URL dart-define. Always sign
-   with the same keystore as previous releases; Android rejects updates signed
-   with a different key.
-3. Compute the APK SHA-256:
-
-   ```powershell
-   (Get-FileHash -Algorithm SHA256 .\build\app\outputs\flutter-apk\app-release.apk).Hash.ToLower()
-   ```
-
-4. Upload the APK and publish `manifest.json` with the new `versionCode`,
-   `versionName`, `apkUrl`, lowercase `sha256`, `mandatory` /
-   `minSupportedVersionCode` as needed, and `releaseNotes`.
-5. Verify the manifest URL serves HTTPS with a valid certificate and that the
-   APK URL is reachable from devices.
-
-## Android pieces
-
-- `AndroidManifest.xml`: `INTERNET`, `REQUEST_INSTALL_PACKAGES`, and the
-  `androidx.core.content.FileProvider` provider (`${applicationId}.fileprovider`).
-- `android/app/src/main/res/xml/file_paths.xml`: exposes `cacheDir/updates/`.
-- `MainActivity.kt`: `com.ateno.app/app_update` MethodChannel methods:
-  - `getInstalledVersionCode`
-  - `getDownloadDirectory`
-  - `canRequestPackageInstalls`
-  - `openInstallPermissionSettings`
-  - `installApk` (`{ "path": "<apk path>" }` -> `installLaunched` or
-    `permissionRequired`)
-
-Downloaded APKs are stored in the app cache (`cacheDir/updates/`) as
-`ateno-<versionCode>.apk` and deleted if SHA-256 verification fails.
-
-## Emulator test plan (local manifest + APK server)
-
-1. Bump the app version in the test build (for example to `+2`), build and
-   install that APK on the emulator first, or build the current `+1` APK and
-   publish a manifest with `versionCode: 2`.
-2. Create a temporary folder with `manifest.json` and the release APK, for
-   example `ateno-2.apk`. Set `apkUrl` to
-   `http://10.0.2.2:8000/ateno-2.apk` (the emulator reaches the host
-   machine at `10.0.2.2`) and put the real lowercase APK SHA-256 in `sha256`.
-3. Serve the folder on the host:
-
-   ```powershell
-   python -m http.server 8000 --bind 0.0.0.0
-   ```
-
-4. Build and install the app pointed at the local manifest:
-
-   ```powershell
-   flutter run -d emulator-5554 `
-     --dart-define=ATENO_UPDATE_MANIFEST_URL=http://10.0.2.2:8000/manifest.json
-   ```
-
-5. Verify on the emulator:
-   - **Optional**: manifest `mandatory: false` and `minSupportedVersionCode: 1`
-     -> dialog shows version and notes; **Later** and outside tap dismiss it;
-     **Update now** downloads with progress, verifies, asks for unknown-sources
-     permission the first time (**Open settings** -> allow -> **Try again**),
-     then opens the system installer.
-   - **Mandatory**: `mandatory: true` or `minSupportedVersionCode` above the
-     installed version -> dialog has no **Later** and cannot be dismissed.
-   - **No update**: manifest `versionCode` equal to or lower than installed ->
-     no dialog.
-   - **Bad hash**: change one character in `sha256` -> download fails with a
-     SHA-256 error, the partial/APK file is removed, and **Retry** is offered.
-   - **Disabled build**: build without the dart-define -> no dialog and no
-     update request in logs.
+- **Current prereleases (`v1.0.0-master.*`)** are debug builds signed with the
+  local developer machine's `Android Debug` certificate. An in-place update
+  succeeds only when both the installed APK and downloaded APK share that same
+  signing certificate; installing across different debug machines or between a
+  debug build and a release-signed build (`v1.0.0`) fails signature checks and
+  requires uninstalling first (with prior JSON export backup).
+- **Production release signing** (`android/app/build.gradle.kts`) expects a
+  dedicated release keystore stored outside git, `android/key.properties`
+  locally, and CI repository secrets (for example `ANDROID_KEYSTORE_BASE64`,
+  `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) so every release shares
+  the same signing certificate. Never commit keystores or secrets.

@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:ateno/app.dart';
 import 'package:ateno/core/app_update/app_update.dart';
 import 'package:ateno/core/app_update/app_update_host.dart';
+import 'package:ateno/features/settings/settings_screen.dart';
+import 'package:ateno/shared/theme/app_colors.dart';
+import 'package:ateno/shared/theme/app_theme.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,33 +18,65 @@ const String _validSha =
 
 String _manifestJson({
   int versionCode = 2,
-  String versionName = '1.0.1',
+  String versionName = '1.0.5-pr25-pr26.abcdef1',
   bool mandatory = false,
   int? minSupportedVersionCode,
-  String? releaseNotes = 'Bug fixes and speed-ups.',
+  int sizeBytes = 10485760,
+  String? releaseNotes =
+      "## What's new\n- Faster startup and update checks\n- Cleaner Plus Menu pills\n\n---\nPhone-test prerelease build **v1.0.5**",
 }) => jsonEncode(<String, dynamic>{
   'versionCode': versionCode,
   'versionName': versionName,
+  'tagName': 'v$versionName-pr25-pr26.abcdef1',
   'apkUrl': 'https://example.com/ateno-$versionName.apk',
   'sha256': _validSha,
+  'sizeBytes': sizeBytes,
+  'prerelease': true,
   'mandatory': mandatory,
   'minSupportedVersionCode': ?minSupportedVersionCode,
   'releaseNotes': ?releaseNotes,
 });
 
-class _FakePlatform implements AppUpdatePlatform {
-  _FakePlatform({this.installed = 1, this.canInstall = true});
+class _FakePlatform extends AppUpdatePlatform {
+  _FakePlatform({
+    this.installed = 1,
+    this.installedVersionName = '1.0.4',
+    this.canInstall = true,
+    this.useBackgroundDownload = false,
+    this.downloadDir = 'unused',
+  });
 
   int installed;
+  String installedVersionName;
   bool canInstall;
+  final bool useBackgroundDownload;
+  String downloadDir;
   int settingsOpened = 0;
+  int startBgCalls = 0;
+  int cancelBgCalls = 0;
+  int clearBgCalls = 0;
+  BackgroundDownloadState? bgState;
+  void Function(BackgroundDownloadState state)? _onBgStateChanged;
   final List<File> installedApks = <File>[];
+
+  @override
+  bool get supportsBackgroundDownload => useBackgroundDownload;
 
   @override
   Future<int> installedVersionCode() async => installed;
 
   @override
-  Future<String> downloadDirectoryPath() async => 'unused';
+  Future<InstalledAppInfo> installedAppInfo() async => InstalledAppInfo(
+    packageName: 'com.ateno.app',
+    versionName: installedVersionName,
+    versionCode: installed,
+  );
+
+  @override
+  Future<ApkArchiveInfo?> inspectApkArchive(File apk) async => null;
+
+  @override
+  Future<String> downloadDirectoryPath() async => downloadDir;
 
   @override
   Future<bool> canRequestPackageInstalls() async => canInstall;
@@ -56,16 +91,74 @@ class _FakePlatform implements AppUpdatePlatform {
     installedApks.add(apk);
     return AppUpdateInstallResult.installLaunched;
   }
+
+  @override
+  void setBackgroundListeners({
+    void Function(BackgroundDownloadState state)? onStateChanged,
+    VoidCallback? onOpenUpdateRequested,
+  }) {
+    _onBgStateChanged = onStateChanged;
+  }
+
+  @override
+  Future<BackgroundDownloadState?> startBackgroundDownload({
+    required Uri url,
+    required String destinationPath,
+    required String expectedSha256,
+    required String displayVersion,
+    String? tagName,
+    int? sizeBytes,
+  }) async {
+    startBgCalls += 1;
+    bgState = BackgroundDownloadState(
+      status: BackgroundDownloadStatus.downloading,
+      url: url.toString(),
+      destinationPath: destinationPath,
+      expectedSha256: expectedSha256,
+      displayVersion: displayVersion,
+      tagName: tagName,
+      receivedBytes: 0,
+      totalBytes: sizeBytes,
+    );
+    return bgState;
+  }
+
+  void emitBgState(BackgroundDownloadState state) {
+    bgState = state;
+    _onBgStateChanged?.call(state);
+  }
+
+  @override
+  Future<void> cancelBackgroundDownload() async {
+    cancelBgCalls += 1;
+    bgState = const BackgroundDownloadState(
+      status: BackgroundDownloadStatus.cancelled,
+    );
+  }
+
+  @override
+  Future<BackgroundDownloadState?> getBackgroundDownloadStatus() async =>
+      bgState;
+
+  @override
+  Future<void> clearBackgroundDownloadStatus() async {
+    clearBgCalls += 1;
+    bgState = const BackgroundDownloadState(
+      status: BackgroundDownloadStatus.idle,
+    );
+  }
 }
 
-Future<Stream<List<int>>> _unusedByteFetcher(
-  Uri uri,
-  void Function(int? totalBytes) onTotalBytes,
-) async => const Stream<List<int>>.empty();
+Future<AppUpdateDownloadStream> _unusedByteFetcher(
+  Uri uri, {
+  int resumeFromBytes = 0,
+  AppUpdateCancelToken? cancelToken,
+}) async => const AppUpdateDownloadStream(
+  stream: Stream<List<int>>.empty(),
+  isResumed: false,
+);
 
 class _TestUpdateService extends AppUpdateService {
-  // The base constructor also needs byteFetcher and platform, so the fetcher
-  // cannot be forwarded as a lone super parameter.
   // ignore: use_super_parameters
   _TestUpdateService({
     required _FakePlatform platform,
@@ -77,128 +170,288 @@ class _TestUpdateService extends AppUpdateService {
          platform: platform,
        );
 
-  Future<File> Function(AppUpdateProgress? onProgress)? onDownload;
+  Future<File> Function(
+    AppUpdateProgress? onProgress,
+    AppUpdateCancelToken? cancelToken,
+  )?
+  onDownload;
 
   @override
   Future<File> downloadAndVerify({
     required AppUpdateManifest manifest,
+    InstalledAppInfo? installedInfo,
     AppUpdateProgress? onProgress,
+    AppUpdateCancelToken? cancelToken,
   }) {
-    final Future<File> Function(AppUpdateProgress? onProgress)? handler =
-        onDownload;
+    final handler = onDownload;
     if (handler == null) {
-      onProgress?.call(1, 1);
+      onProgress?.call(1024, 1024);
       return Future<File>.value(File('ateno-${manifest.versionCode}.apk'));
     }
-    return handler(onProgress);
+    return handler(onProgress, cancelToken);
   }
 }
 
-Future<File> _instantDownload(AppUpdateProgress? onProgress) async {
-  onProgress?.call(1, 1);
+Future<File> _instantDownload(
+  AppUpdateProgress? onProgress,
+  AppUpdateCancelToken? cancelToken,
+) async {
+  onProgress?.call(1024, 1024);
   return File('ateno-2.apk');
 }
 
-Future<void> _pumpHost(
+final AppUpdateConfig _testConfig = AppUpdateConfig(
+  endpointUrl: Uri.parse('https://example.com/releases.json'),
+  isCustomEndpoint: true,
+);
+
+Future<ProviderContainer> _pumpHost(
   WidgetTester tester, {
   required AppUpdateConfig config,
   required AppUpdateService service,
+  bool waitForStartupAnimation = false,
+  bool settle = true,
+  AppColorMode mode = AppColorMode.light,
   Widget? child,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       key: UniqueKey(),
-      overrides: [
+      overrides: <Override>[
         appUpdateConfigProvider.overrideWithValue(config),
         appUpdateServiceProvider.overrideWithValue(service),
       ],
       child: MaterialApp(
+        theme: AppTheme.build(mode: mode),
         home: AppUpdateHost(
+          waitForStartupAnimation: waitForStartupAnimation,
           child: child ?? const Scaffold(body: Center(child: Text('Home'))),
         ),
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump();
+    await tester.pump();
+  }
+  return ProviderScope.containerOf(tester.element(find.byType(AppUpdateHost)));
 }
-
-final AppUpdateConfig _enabledConfig = AppUpdateConfig(
-  manifestUrl: Uri.parse('https://example.com/manifest.json'),
-);
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues(<String, Object>{});
   });
 
-  group('AppUpdateHost', () {
-    testWidgets('does nothing when no manifest URL is configured', (
-      WidgetTester tester,
-    ) async {
-      var fetchCalls = 0;
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(),
-        fetcher: (Uri uri) async {
-          fetchCalls += 1;
-          return _manifestJson();
-        },
-      );
+  group('AppUpdateHost & AppUpdateDialog', () {
+    testWidgets(
+      'waits for opening animation then shows Update available, version, What\'s new, size, and Update/Later',
+      (WidgetTester tester) async {
+        final _TestUpdateService service = _TestUpdateService(
+          platform: _FakePlatform(installed: 1, installedVersionName: '1.0.4'),
+          fetcher: (Uri uri) async => _manifestJson(),
+        );
 
-      await _pumpHost(
-        tester,
-        config: const AppUpdateConfig(),
-        service: service,
-      );
+        final ProviderContainer container = await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: service,
+          waitForStartupAnimation: true,
+        );
 
-      expect(fetchCalls, 0);
-      expect(find.text('Update available'), findsNothing);
-      expect(find.text('Home'), findsOneWidget);
-    });
+        // Before startup animation completes, popup has not appeared yet.
+        expect(find.text('Update available'), findsNothing);
 
-    testWidgets('optional update shows version and notes and can be deferred', (
-      WidgetTester tester,
-    ) async {
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async => _manifestJson(
-          versionName: '1.0.1',
-          releaseNotes: 'Bug fixes and speed-ups.',
-        ),
-      );
+        container
+            .read(appUpdateControllerProvider.notifier)
+            .markStartupAnimationCompleted();
+        await tester.pumpAndSettle();
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
+        expect(find.text('Update available'), findsOneWidget);
+        expect(find.text('Ateno 1.0.5'), findsOneWidget);
+        expect(find.text('v1.0.4 → v1.0.5'), findsOneWidget);
+        expect(find.text('· 10.0 MB'), findsOneWidget);
+        expect(find.text("What's new"), findsOneWidget);
+        expect(
+          find.text(
+            '• Faster startup and update checks\n• Cleaner Plus Menu pills',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Update'), findsOneWidget);
+        expect(find.text('Later'), findsOneWidget);
+        expect(find.text('Prerelease'), findsNothing);
+        expect(find.textContaining('pr25'), findsNothing);
+        expect(find.textContaining('Phone-test prerelease'), findsNothing);
+      },
+    );
 
-      expect(find.text('Update available'), findsOneWidget);
-      expect(find.text('Version 1.0.1 (build 2)'), findsOneWidget);
-      expect(find.text('Bug fixes and speed-ups.'), findsOneWidget);
-      expect(find.text('Later'), findsOneWidget);
-      expect(find.text('Update now'), findsOneWidget);
+    testWidgets(
+      'falls back cleanly when release notes are empty and works in Dark/AMOLED',
+      (WidgetTester tester) async {
+        for (final AppColorMode mode in <AppColorMode>[
+          AppColorMode.light,
+          AppColorMode.dark,
+          AppColorMode.amoled,
+        ]) {
+          final _TestUpdateService service = _TestUpdateService(
+            platform: _FakePlatform(installed: 1),
+            fetcher: (Uri uri) async => _manifestJson(releaseNotes: '   '),
+          );
 
-      await tester.tap(find.text('Later'));
-      await tester.pumpAndSettle();
+          await _pumpHost(
+            tester,
+            config: _testConfig,
+            service: service,
+            mode: mode,
+          );
 
-      expect(find.text('Update available'), findsNothing);
-      expect(find.text('Home'), findsOneWidget);
-    });
+          expect(find.text("What's new"), findsOneWidget);
+          expect(find.text(defaultUpdateWhatsNewFallback), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
 
-    testWidgets('optional update can be dismissed by tapping the barrier', (
-      WidgetTester tester,
-    ) async {
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async => _manifestJson(releaseNotes: null),
-      );
+    testWidgets(
+      'no popup when already up to date on app open, and offline auto-check fails silently',
+      (WidgetTester tester) async {
+        // 1. Up to date on app open -> silent.
+        final _TestUpdateService upToDateService = _TestUpdateService(
+          platform: _FakePlatform(installed: 2, installedVersionName: '1.0.5'),
+          fetcher: (Uri uri) async => _manifestJson(versionCode: 2),
+        );
+        final ProviderContainer c1 = await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: upToDateService,
+        );
+        expect(find.text('Update available'), findsNothing);
+        expect(
+          c1.read(appUpdateControllerProvider).status,
+          AppUpdateCheckStatus.upToDate,
+        );
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(find.text('Update available'), findsOneWidget);
-      expect(find.text('Release notes'), findsNothing);
+        // 2. Offline failure on app open -> silent, no error surfaced.
+        final _TestUpdateService offlineService = _TestUpdateService(
+          platform: _FakePlatform(installed: 1),
+          fetcher: (Uri uri) async =>
+              throw const AppUpdateException('No internet connection.'),
+        );
+        final ProviderContainer c2 = await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: offlineService,
+          child: const SettingsScreen(),
+        );
+        expect(find.text('Update available'), findsNothing);
+        expect(find.textContaining('No internet connection.'), findsNothing);
+        expect(
+          c2.read(appUpdateControllerProvider).status,
+          AppUpdateCheckStatus.idle,
+        );
+      },
+    );
 
-      await tester.tapAt(const Offset(4, 4));
-      await tester.pumpAndSettle();
+    testWidgets(
+      'Later, back press, and outside tap suppress for current session only, show on new app open and manual check',
+      (WidgetTester tester) async {
+        final _TestUpdateService service = _TestUpdateService(
+          platform: _FakePlatform(installed: 1),
+          fetcher: (Uri uri) async => _manifestJson(),
+        );
 
-      expect(find.text('Update available'), findsNothing);
-      expect(find.text('Home'), findsOneWidget);
-    });
+        await tester.binding.setSurfaceSize(const Size(411, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final ProviderContainer container = await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: service,
+          settle: false,
+          child: const SettingsScreen(),
+        );
+        expect(find.text('Update available'), findsOneWidget);
+
+        // Tap Later -> suppressed for current session.
+        await tester.tap(find.text('Later'));
+        await tester.pumpAndSettle();
+        expect(find.text('Update available'), findsNothing);
+
+        // Repeated automatic check within same session does not re-show.
+        await container
+            .read(appUpdateControllerProvider.notifier)
+            .checkForUpdates(manual: false);
+        await tester.pumpAndSettle();
+        expect(find.text('Update available'), findsNothing);
+
+        // Manual Check for updates ALWAYS shows it.
+        await tester.scrollUntilVisible(
+          find.text('Check for updates'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Check for updates'));
+        await tester.pumpAndSettle();
+        expect(find.text('Update available'), findsOneWidget);
+
+        // Back press behaves like Later.
+        final bool handled = await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(handled, isTrue);
+        expect(find.text('Update available'), findsNothing);
+
+        // New cold app open (fresh ProviderScope even with recent lastCheckTime) shows popup again.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await _pumpHost(tester, config: _testConfig, service: service);
+        expect(find.text('Update available'), findsOneWidget);
+
+        // Tapping outside scrim behaves like Later.
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pumpAndSettle();
+        expect(find.text('Update available'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'racing app-open and manual checks do not stack duplicate popups',
+      (WidgetTester tester) async {
+        final Completer<String> gate = Completer<String>();
+        var fetchCount = 0;
+        final _TestUpdateService service = _TestUpdateService(
+          platform: _FakePlatform(installed: 1),
+          fetcher: (Uri uri) {
+            fetchCount += 1;
+            return gate.future;
+          },
+        );
+
+        await tester.binding.setSurfaceSize(const Size(411, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final ProviderContainer container = await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: service,
+          settle: false,
+          child: const SettingsScreen(),
+        );
+
+        // Auto-check is still in-flight; manual check triggers while checking.
+        unawaited(
+          container
+              .read(appUpdateControllerProvider.notifier)
+              .checkForUpdates(manual: true),
+        );
+        gate.complete(_manifestJson());
+        await tester.pumpAndSettle();
+
+        expect(fetchCount, 1);
+        expect(find.byType(AppUpdateDialog), findsOneWidget);
+      },
+    );
 
     testWidgets('mandatory update cannot be dismissed', (
       WidgetTester tester,
@@ -208,133 +461,119 @@ void main() {
         fetcher: (Uri uri) async => _manifestJson(mandatory: true),
       );
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-
+      await _pumpHost(tester, config: _testConfig, service: service);
       expect(find.text('Update required'), findsOneWidget);
       expect(find.text('Later'), findsNothing);
-      expect(find.text('Update now'), findsOneWidget);
 
       await tester.tapAt(const Offset(4, 4));
       await tester.pumpAndSettle();
-
-      expect(find.text('Update required'), findsOneWidget);
-      expect(find.text('Update now'), findsOneWidget);
-    });
-
-    testWidgets('mandatory update applies below minSupportedVersionCode', (
-      WidgetTester tester,
-    ) async {
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async =>
-            _manifestJson(mandatory: false, minSupportedVersionCode: 2),
-      );
-
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-
-      expect(find.text('Update required'), findsOneWidget);
-      expect(find.text('Later'), findsNothing);
-    });
-
-    testWidgets('optional update shows progress and installs', (
-      WidgetTester tester,
-    ) async {
-      final _FakePlatform platform = _FakePlatform(installed: 1);
-      final Completer<void> gate = Completer<void>();
-      final _TestUpdateService service = _TestUpdateService(
-        platform: platform,
-        fetcher: (Uri uri) async => _manifestJson(),
-        onDownload: (AppUpdateProgress? onProgress) async {
-          onProgress?.call(512, 1024);
-          await gate.future;
-          onProgress?.call(1024, 1024);
-          return File('ateno-2.apk');
-        },
-      );
-
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      await tester.tap(find.text('Update now'));
-      await tester.pump();
-
-      expect(find.text('Downloading update… 50%'), findsOneWidget);
-      final LinearProgressIndicator bar = tester.widget(
-        find.byType(LinearProgressIndicator),
-      );
-      expect(bar.value, 0.5);
-
-      gate.complete();
-      await tester.pumpAndSettle();
-
-      expect(platform.installedApks, hasLength(1));
-      expect(platform.installedApks.single.path, 'ateno-2.apk');
-      expect(find.text('Update available'), findsNothing);
-    });
-
-    testWidgets('mandatory update keeps the dialog for reinstalling', (
-      WidgetTester tester,
-    ) async {
-      final _FakePlatform platform = _FakePlatform(installed: 1);
-      final _TestUpdateService service = _TestUpdateService(
-        platform: platform,
-        fetcher: (Uri uri) async => _manifestJson(mandatory: true),
-        onDownload: _instantDownload,
-      );
-
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      await tester.tap(find.text('Update now'));
-      await tester.pumpAndSettle();
-
-      expect(platform.installedApks, hasLength(1));
-      expect(find.text('Update required'), findsOneWidget);
-      expect(find.text('Install update'), findsOneWidget);
-      expect(find.text('Later'), findsNothing);
-
-      await tester.tap(find.text('Install update'));
-      await tester.pumpAndSettle();
-
-      expect(platform.installedApks, hasLength(2));
       expect(find.text('Update required'), findsOneWidget);
     });
 
-    testWidgets('permission-required path opens settings and retries', (
-      WidgetTester tester,
-    ) async {
-      final _FakePlatform platform = _FakePlatform(
-        installed: 1,
-        canInstall: false,
-      );
-      final _TestUpdateService service = _TestUpdateService(
-        platform: platform,
-        fetcher: (Uri uri) async => _manifestJson(),
-        onDownload: _instantDownload,
-      );
+    testWidgets(
+      'Update dismisses popup, continues download, Settings shows progress & reattaches for cancel/retry',
+      (WidgetTester tester) async {
+        final Completer<File> gate = Completer<File>();
+        final _FakePlatform platform = _FakePlatform(installed: 1);
+        final _TestUpdateService service = _TestUpdateService(
+          platform: platform,
+          fetcher: (Uri uri) async => _manifestJson(),
+          onDownload: (onProgress, cancelToken) {
+            onProgress?.call(512, 1024);
+            cancelToken?.addListener(() {
+              if (!gate.isCompleted) {
+                gate.completeError(const AppUpdateCancelledException());
+              }
+            });
+            return gate.future;
+          },
+        );
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      await tester.tap(find.text('Update now'));
-      await tester.pumpAndSettle();
+        await tester.binding.setSurfaceSize(const Size(411, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      expect(
-        find.textContaining('permission to install unknown apps'),
-        findsOneWidget,
-      );
-      expect(find.text('Open settings'), findsOneWidget);
-      expect(find.text('Try again'), findsOneWidget);
-      expect(find.text('Later'), findsOneWidget);
-      expect(platform.installedApks, isEmpty);
+        await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: service,
+          child: const SettingsScreen(),
+        );
 
-      await tester.tap(find.text('Open settings'));
-      await tester.pump();
-      expect(platform.settingsOpened, 1);
+        await tester.tap(find.text('Update'));
+        await tester.pump();
 
-      platform.canInstall = true;
-      await tester.tap(find.text('Try again'));
-      await tester.pumpAndSettle();
+        // Update dismisses popup right as download starts.
+        expect(find.text('Update available'), findsNothing);
 
-      expect(platform.installedApks, hasLength(1));
-      expect(find.text('Update available'), findsNothing);
-    });
+        // Settings reflects active progress and tapping Check for updates reattaches cleanly.
+        await tester.scrollUntilVisible(
+          find.text('Check for updates'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Downloading update… 50%'), findsOneWidget);
 
-    testWidgets('download error shows a clear state and Retry recovers', (
+        await tester.tap(find.text('Check for updates'));
+        await tester.pump();
+        expect(find.text('Update available'), findsOneWidget);
+        expect(find.textContaining('Downloading… 50%'), findsOneWidget);
+        expect(find.text('Hide'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
+
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(find.text('Update'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'permission denied auto-launches installer on resume when granted',
+      (WidgetTester tester) async {
+        final _FakePlatform platform = _FakePlatform(
+          installed: 1,
+          canInstall: false,
+        );
+        final _TestUpdateService service = _TestUpdateService(
+          platform: platform,
+          fetcher: (Uri uri) async => _manifestJson(),
+          onDownload: _instantDownload,
+        );
+
+        await _pumpHost(tester, config: _testConfig, service: service);
+        await tester.tap(find.text('Update'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Open settings'), findsOneWidget);
+        await tester.tap(find.text('Open settings'));
+        await tester.pump();
+        expect(platform.settingsOpened, 1);
+
+        platform.canInstall = true;
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+
+        expect(platform.installedApks, hasLength(1));
+        expect(
+          find.textContaining('Confirm the Android installer prompt'),
+          findsOneWidget,
+        );
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Installation was canceled or did not complete.'),
+          findsOneWidget,
+        );
+        expect(find.text('Install again'), findsOneWidget);
+      },
+    );
+
+    testWidgets('error state shows Retry and succeeds on retry', (
       WidgetTester tester,
     ) async {
       final _FakePlatform platform = _FakePlatform(installed: 1);
@@ -342,210 +581,170 @@ void main() {
       final _TestUpdateService service = _TestUpdateService(
         platform: platform,
         fetcher: (Uri uri) async => _manifestJson(),
-        onDownload: (AppUpdateProgress? onProgress) async {
+        onDownload: (onProgress, cancelToken) async {
           attempts += 1;
           if (attempts == 1) {
             throw const AppUpdateException(
               'Downloaded APK failed SHA-256 verification.',
             );
           }
-          return _instantDownload(onProgress);
+          return _instantDownload(onProgress, cancelToken);
         },
       );
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      await tester.tap(find.text('Update now'));
+      await _pumpHost(tester, config: _testConfig, service: service);
+      await tester.tap(find.text('Update'));
       await tester.pumpAndSettle();
 
       expect(
         find.text('Downloaded APK failed SHA-256 verification.'),
         findsOneWidget,
       );
-      expect(find.text('Retry'), findsOneWidget);
-      expect(find.text('Later'), findsOneWidget);
-      expect(platform.installedApks, isEmpty);
-
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
 
       expect(attempts, 2);
       expect(platform.installedApks, hasLength(1));
-      expect(find.text('Update available'), findsNothing);
     });
 
-    testWidgets('Later suppresses that version across app opens until newer', (
-      WidgetTester tester,
-    ) async {
-      int servedVersion = 2;
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async => _manifestJson(
-          versionCode: servedVersion,
-          versionName: '1.0.$servedVersion',
-        ),
-      );
+    testWidgets(
+      'Settings manual Check for updates shows up-to-date, retryable error, and toggles prereleases',
+      (WidgetTester tester) async {
+        bool shouldFail = false;
+        final _FakePlatform platform = _FakePlatform(
+          installed: 2,
+          installedVersionName: '1.0.5',
+        );
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(find.text('Version 1.0.2 (build 2)'), findsOneWidget);
+        await tester.binding.setSurfaceSize(const Size(411, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      await tester.tap(find.text('Later'));
-      await tester.pumpAndSettle();
-      expect(find.text('Update available'), findsNothing);
+        await _pumpHost(
+          tester,
+          config: _testConfig,
+          service: _TestUpdateService(
+            platform: platform,
+            fetcher: (Uri uri) async {
+              if (shouldFail) {
+                throw const AppUpdateException('Offline error.');
+              }
+              return _manifestJson(versionCode: 2);
+            },
+          ),
+          child: const SettingsScreen(),
+        );
 
-      // Re-opening via app lifecycle resume does not prompt again for v2.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-      expect(find.text('Update available'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.text('Check for updates'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
 
-      // Cold restart with the same versionCode stays suppressed.
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(find.text('Update available'), findsNothing);
+        await tester.tap(find.text('Check for updates'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('You are on the latest version'),
+          findsOneWidget,
+        );
 
-      // A newer versionCode prompts again on next app open.
-      servedVersion = 3;
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(find.text('Update available'), findsOneWidget);
-      expect(find.text('Version 1.0.3 (build 3)'), findsOneWidget);
-    });
+        // Manual check failure surfaces retryable error snackbar.
+        shouldFail = true;
+        await tester.tap(find.text('Check for updates'));
+        await tester.pumpAndSettle();
+        expect(find.text('Offline error.'), findsOneWidget);
+        expect(find.text('Retry'), findsOneWidget);
 
-    testWidgets('barrier dismiss shows again on next app open and resume', (
-      WidgetTester tester,
-    ) async {
-      var checks = 0;
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async {
-          checks += 1;
-          return _manifestJson(versionCode: 2, versionName: '1.0.1');
-        },
-      );
+        shouldFail = false;
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('You are on the latest version'),
+          findsOneWidget,
+        );
 
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(checks, 1);
-      expect(find.text('Update available'), findsOneWidget);
-
-      await tester.tapAt(const Offset(4, 4));
-      await tester.pumpAndSettle();
-      expect(find.text('Update available'), findsNothing);
-
-      // Resume from background counts as another app open when Later wasn't tapped.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-      expect(checks, 2);
-      expect(find.text('Update available'), findsOneWidget);
-
-      // Cold restart also shows again because Later was not chosen.
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(checks, 3);
-      expect(find.text('Update available'), findsOneWidget);
-    });
-
-    testWidgets('mandatory update overrides previous Later for same version', (
-      WidgetTester tester,
-    ) async {
-      bool mandatory = false;
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async =>
-            _manifestJson(versionCode: 2, mandatory: mandatory),
-      );
-
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      await tester.tap(find.text('Later'));
-      await tester.pumpAndSettle();
-      expect(find.text('Update available'), findsNothing);
-
-      mandatory = true;
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      expect(find.text('Update required'), findsOneWidget);
-      expect(find.text('Later'), findsNothing);
-    });
-
-    testWidgets('resume while dialog is open does not interrupt active flow', (
-      WidgetTester tester,
-    ) async {
-      var checks = 0;
-      final _FakePlatform platform = _FakePlatform(
-        installed: 1,
-        canInstall: false,
-      );
-      final _TestUpdateService service = _TestUpdateService(
-        platform: platform,
-        fetcher: (Uri uri) async {
-          checks += 1;
-          return _manifestJson();
-        },
-        onDownload: _instantDownload,
-      );
-
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-      await tester.tap(find.text('Update now'));
-      await tester.pumpAndSettle();
-      expect(find.text('Open settings'), findsOneWidget);
-
-      // User returns from Android unknown-sources settings.
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pumpAndSettle();
-
-      expect(checks, 1);
-      expect(find.text('Open settings'), findsOneWidget);
-      expect(find.text('Try again'), findsOneWidget);
-    });
-
-    testWidgets('startup check failure is silent', (WidgetTester tester) async {
-      final _TestUpdateService service = _TestUpdateService(
-        platform: _FakePlatform(installed: 1),
-        fetcher: (Uri uri) async => throw const AppUpdateException('offline'),
-      );
-
-      await _pumpHost(tester, config: _enabledConfig, service: service);
-
-      expect(find.text('Update available'), findsNothing);
-      expect(find.text('Update required'), findsNothing);
-      expect(find.text('Home'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  });
-
-  testWidgets('AtenoApp hosts the update dialog over navigation', (
-    WidgetTester tester,
-  ) async {
-    final _TestUpdateService service = _TestUpdateService(
-      platform: _FakePlatform(installed: 1),
-      fetcher: (Uri uri) async =>
-          _manifestJson(releaseNotes: 'Integration test notes.'),
+        // Include prereleases toggle still works cleanly.
+        await tester.scrollUntilVisible(
+          find.text('Include prereleases'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.text('Include prereleases'));
+        await tester.pumpAndSettle();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(SettingsScreen)),
+        );
+        expect(
+          container.read(appUpdateControllerProvider).includePrereleases,
+          isFalse,
+        );
+        expect(await AppUpdatePreferences.getIncludePrereleases(), isFalse);
+      },
     );
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          appUpdateConfigProvider.overrideWithValue(_enabledConfig),
-          appUpdateServiceProvider.overrideWithValue(service),
-        ],
-        child: const AtenoApp(),
-      ),
+    testWidgets(
+      'background service download starts when Update tapped, survives paused/resumed, and installs on return',
+      (WidgetTester tester) async {
+        final Directory tempDir = Directory.systemTemp.createTempSync(
+          'ateno_bg_test_',
+        );
+        addTearDown(() {
+          if (tempDir.existsSync()) {
+            tempDir.deleteSync(recursive: true);
+          }
+        });
+        final File stagedApk = File('${tempDir.path}/ateno-1.0.5.apk')
+          ..writeAsBytesSync(<int>[1, 2, 3, 4]);
+
+        final _FakePlatform platform = _FakePlatform(
+          installed: 1,
+          useBackgroundDownload: true,
+          downloadDir: tempDir.path,
+        );
+        final _TestUpdateService service = _TestUpdateService(
+          platform: platform,
+          fetcher: (Uri uri) async => _manifestJson(),
+        );
+
+        await _pumpHost(tester, config: _testConfig, service: service);
+        await tester.tap(find.text('Update'));
+        await tester.pump();
+        await tester.pump();
+
+        expect(platform.startBgCalls, 1);
+        expect(platform.cancelBgCalls, 0);
+        // Popup dismisses right when background download starts.
+        expect(find.text('Update available'), findsNothing);
+
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump();
+
+        platform.bgState = BackgroundDownloadState(
+          status: BackgroundDownloadStatus.completed,
+          url: 'https://example.com/ateno-1.0.5.apk',
+          destinationPath: stagedApk.path,
+          expectedSha256: _validSha,
+          displayVersion: 'v1.0.5',
+          tagName: 'v1.0.5-pr25-pr26.abcdef1',
+          receivedBytes: 10485760,
+          totalBytes: 10485760,
+        );
+
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(platform.cancelBgCalls, 0);
+        expect(platform.installedApks, hasLength(1));
+        expect(platform.installedApks.single.path, stagedApk.path);
+        expect(find.text('Update failed. Please try again.'), findsNothing);
+        expect(
+          find.textContaining('Confirm the Android installer prompt'),
+          findsOneWidget,
+        );
+      },
     );
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
-    });
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 750));
-    for (int i = 0; i < 30; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-
-    expect(find.text('Update available'), findsOneWidget);
-    expect(find.text('Integration test notes.'), findsOneWidget);
-
-    await tester.tap(find.text('Later'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(find.text('Update available'), findsNothing);
-    expect(tester.takeException(), isNull);
   });
 }

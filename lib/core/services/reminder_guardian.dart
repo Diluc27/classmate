@@ -11,7 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Service managing periodic reminder catch-up in the background via WorkManager.
 class ReminderGuardian {
-  static const String oldTaskUniqueName = 'com.classmate.classmate/reminder-guardian';
+  static const String oldTaskUniqueName =
+      'com.classmate.classmate/reminder-guardian';
   static const String taskUniqueName = 'com.ateno.app/reminder-guardian';
   static const String taskName = 'checkDueReminders';
   static const Duration taskFrequency = Duration(minutes: 15);
@@ -52,7 +53,8 @@ class ReminderGuardian {
       Duration? frequency,
       ExistingPeriodicWorkPolicy? existingWorkPolicy,
       Constraints? constraints,
-    })? registerFn,
+    })?
+    registerFn,
   }) async {
     if (registerFn != null) {
       await registerFn(
@@ -120,7 +122,8 @@ class ReminderGuardian {
       Duration? frequency,
       ExistingPeriodicWorkPolicy? existingWorkPolicy,
       Constraints? constraints,
-    })? registerFn,
+    })?
+    registerFn,
     Future<void> Function(String uniqueName)? cancelFn,
   }) async {
     final p = prefs ?? await SharedPreferences.getInstance();
@@ -163,7 +166,7 @@ void callbackDispatcher() {
 Future<void> checkAndFireDueReminders(AppDatabase db) async {
   // Init notification plugin fresh in this isolate
   final plugin = FlutterLocalNotificationsPlugin();
-  const androidSettings = AndroidInitializationSettings('@mipmap/launcher_icon');
+  const androidSettings = AndroidInitializationSettings('ic_stat_ateno');
   const settings = InitializationSettings(android: androidSettings);
   await plugin.initialize(settings);
 
@@ -171,13 +174,14 @@ Future<void> checkAndFireDueReminders(AppDatabase db) async {
   final today = DateTime(now.year, now.month, now.day);
 
   // Get all undismissed deadlines (Dart-side filter for reminder presence)
-  final allDeadlines = await (db.select(db.deadlines)
-        ..where((d) => d.isDone.equals(false)))
-      .get();
+  final allDeadlines = await (db.select(
+    db.deadlines,
+  )..where((d) => d.isDone.equals(false))).get();
 
   // Narrow to deadlines that have at least one reminder configured
-  final deadlines = allDeadlines.where((d) =>
-      d.reminderDate != null || d.reminderTime != null);
+  final deadlines = allDeadlines.where(
+    (d) => d.reminderDate != null || d.reminderTime != null,
+  );
 
   int fired = 0;
 
@@ -188,9 +192,7 @@ Future<void> checkAndFireDueReminders(AppDatabase db) async {
       if (!deadline.reminderFired && !due.isAfter(now)) {
         await _fire(plugin, deadline);
         await (db.update(db.deadlines)..where((d) => d.id.equals(deadline.id)))
-            .write(const DeadlinesCompanion(
-          reminderFired: Value(true),
-        ));
+            .write(const DeadlinesCompanion(reminderFired: Value(true)));
         fired++;
       }
       continue;
@@ -199,7 +201,9 @@ Future<void> checkAndFireDueReminders(AppDatabase db) async {
     // ── Recurring / repeat-until-due reminder (reminderTime) ─────
     if (deadline.reminderTime != null) {
       // Skip past-due deadlines (unless repeatUntilDue keeps them alive)
-      if (!deadline.repeatUntilDue && deadline.dueDate.isBefore(today)) continue;
+      if (!deadline.repeatUntilDue && deadline.dueDate.isBefore(today)) {
+        continue;
+      }
 
       final parts = deadline.reminderTime!.split(':');
       if (parts.length != 2) continue;
@@ -207,26 +211,27 @@ Future<void> checkAndFireDueReminders(AppDatabase db) async {
       final min = int.tryParse(parts[1]);
       if (hour == null || min == null) continue;
 
-      final reminderToday =
-          DateTime(now.year, now.month, now.day, hour, min);
+      final reminderToday = DateTime(now.year, now.month, now.day, hour, min);
 
       // Fire window: up to 1 minute before due time, up to 20 minutes after due time
-      if (!ReminderGuardian.isInWindow(reminderTime: reminderToday, now: now)) continue;
+      if (!ReminderGuardian.isInWindow(reminderTime: reminderToday, now: now)) {
+        continue;
+      }
 
       // Check if today is a scheduled day
       if (!_isScheduledDay(deadline, now)) continue;
 
       // Check if already fired today (lastReminderFiredDate guard)
       if (ReminderGuardian.isAlreadyFiredToday(
-          lastReminderFiredDate: deadline.lastReminderFiredDate, now: now)) {
+        lastReminderFiredDate: deadline.lastReminderFiredDate,
+        now: now,
+      )) {
         continue;
       }
 
       await _fire(plugin, deadline);
       await (db.update(db.deadlines)..where((d) => d.id.equals(deadline.id)))
-          .write(DeadlinesCompanion(
-        lastReminderFiredDate: Value(now),
-      ));
+          .write(DeadlinesCompanion(lastReminderFiredDate: Value(now)));
       fired++;
     }
   }
@@ -254,11 +259,15 @@ bool _isScheduledDay(Deadline deadline, DateTime now) {
 
 /// Fire a local notification for [deadline] using the direct `.show()` path
 /// (bypasses AlarmManager broadcasts that Samsung suppresses).
-Future<void> _fire(FlutterLocalNotificationsPlugin plugin, Deadline deadline) async {
+Future<void> _fire(
+  FlutterLocalNotificationsPlugin plugin,
+  Deadline deadline,
+) async {
   final androidDetails = AndroidNotificationDetails(
     'classmate_deadlines',
     'Deadline Reminders',
     channelDescription: 'Reminders for upcoming deadlines',
+    icon: 'ic_stat_ateno',
     importance: Importance.high,
     priority: Priority.high,
     playSound: true,
@@ -271,5 +280,7 @@ Future<void> _fire(FlutterLocalNotificationsPlugin plugin, Deadline deadline) as
     'Due: ${deadline.type}',
     details,
   );
-  debugPrint('[ReminderGuardian] Fired ▶ deadline ${deadline.id}: ${deadline.title}');
+  debugPrint(
+    '[ReminderGuardian] Fired ▶ deadline ${deadline.id}: ${deadline.title}',
+  );
 }

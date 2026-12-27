@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/theme/app_colors.dart';
+import '../../../shared/theme/ateno_tokens.dart';
 import '../../../shared/widgets/edit_session_sheet.dart';
 import '../../../shared/widgets/animated_entrance.dart';
+import '../../../core/providers/theme_provider.dart';
 import '../../../core/utils/date_utils.dart' as app_utils;
 import '../../../core/database/app_database.dart';
 import '../../../core/providers/database_provider.dart';
@@ -47,6 +49,8 @@ class TodayClassCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(themeSettingsProvider);
+    AtenoTokens.of(context);
     final subjectColor = Color(
       int.parse(subject.colorHex.replaceFirst('#', '0xFF')),
     );
@@ -62,9 +66,7 @@ class TodayClassCard extends ConsumerWidget {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
-              border: Border(
-                left: BorderSide(color: subjectColor, width: 4),
-              ),
+              border: Border(left: BorderSide(color: subjectColor, width: 4)),
             ),
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -72,7 +74,10 @@ class TodayClassCard extends ConsumerWidget {
                 children: [
                   // Time column
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
                     decoration: BoxDecoration(
                       color: subjectColor.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(10),
@@ -121,7 +126,8 @@ class TodayClassCard extends ConsumerWidget {
                             color: AppColors.textPrimary,
                           ),
                         ),
-                        if (session.note != null && session.note!.isNotEmpty) ...[
+                        if (session.note != null &&
+                            session.note!.isNotEmpty) ...[
                           const SizedBox(height: 3),
                           Text(
                             session.note!,
@@ -319,7 +325,8 @@ class _StatusChip extends StatelessWidget {
             const SizedBox(width: 4),
             Text(
               label,
-              style: TextStyle(fontFamily: 'Inter', 
+              style: TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
                 color: color,
