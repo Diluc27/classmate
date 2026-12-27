@@ -800,12 +800,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen>
       context,
     ).showSnackBar(const SnackBar(content: Text('All data cleared.')));
 
-    // Pop back so user sees the empty app state
-    Navigator.of(context).pop();
     ref.invalidate(databaseProvider);
-    ref.invalidate(themeSettingsProvider);
-    ref.invalidate(themeModeProvider);
+    await ref.read(themeSettingsProvider.notifier).reset();
     ref.invalidate(appUpdateControllerProvider);
+
+    // Pop back so user sees the empty app state
+    if (mounted) Navigator.of(context).pop();
   }
 
   Future<void> _exportData() async {

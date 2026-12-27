@@ -170,7 +170,7 @@ void main() {
         isFalse,
       );
 
-      // Should complete well inside 500ms under reduced motion.
+      // Reduced motion shows the static lockup for ~600ms, well under full.
       await tester.pump(const Duration(milliseconds: 300));
       for (int i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -182,7 +182,7 @@ void main() {
   );
 
   testWidgets(
-    'MotionPreference.off hands off immediately and warm resume does not re-trigger splash',
+    'MotionPreference.off shows a brief static lockup then hands off, and warm resume does not re-trigger splash',
     (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -200,12 +200,14 @@ void main() {
       });
 
       await tester.pump();
-      for (int i = 0; i < 6; i++) {
+      // Static branded lockup stays visible for the minimum off duration.
+      expect(find.byType(SplashScreen), findsOneWidget);
+      expect(find.text('Ateno'), findsOneWidget);
+      for (int i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
       }
-
-      expect(find.text("TODAY'S CLASSES"), findsOneWidget);
       expect(find.byType(SplashScreen), findsNothing);
+      expect(find.text("TODAY'S CLASSES"), findsOneWidget);
 
       // Warm pause + resume stays on /home.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);

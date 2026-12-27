@@ -46,7 +46,8 @@ class SplashScreen extends ConsumerStatefulWidget {
 class _SplashScreenState extends ConsumerState<SplashScreen>
     with SingleTickerProviderStateMixin {
   static const Duration _fullDuration = Duration(milliseconds: 1250);
-  static const Duration _reducedDuration = Duration(milliseconds: 280);
+  static const Duration _reducedDuration = Duration(milliseconds: 600);
+  static const Duration _offDuration = Duration(milliseconds: 450);
   static const Duration _previewOffDuration = Duration(milliseconds: 450);
 
   late final AnimationController _controller;
@@ -82,12 +83,19 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     _effectiveMotion = resolved;
 
     if (resolved == MotionPreference.off) {
+      // Setting value = 1.0 reports AnimationStatus.completed; detach the
+      // listener so the static lockup stays for the minimum off duration
+      // instead of finishing on the next frame.
+      _controller.removeStatusListener(_handleStatusChanged);
       _controller.value = 1.0;
-      if (widget.isPreview) {
-        _previewOffTimer = Timer(_previewOffDuration, _finish);
-      } else {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _finish());
-      }
+      // Motion "Off" disables animation, not the branded launch frame: keep
+      // the static lockup visible briefly so cold start never flashes straight
+      // to Home (which read as a missing opening animation on device).
+      _previewOffTimer = Timer(
+        widget.durationOverride ??
+            (widget.isPreview ? _previewOffDuration : _offDuration),
+        _finish,
+      );
       return;
     }
 
